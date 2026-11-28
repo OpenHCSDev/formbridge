@@ -1,4 +1,4 @@
-"""Drag-reorder workflow for manager widgets."""
+"""Drag-reorder workflow and shared list-mutation operations for manager widgets."""
 
 from __future__ import annotations
 
@@ -10,18 +10,24 @@ from objectstate import ObjectStateRegistry
 
 
 @dataclass(frozen=True)
-class ManagerReorderOperations:
+class ManagerListOperations:
+    """Shared list-mutation and status callbacks inherited by manager operation ports."""
+
+    item_name_singular: str
+    item_name_plural: str
+    emit_items_changed: Callable[[], None]
+    update_item_list: Callable[[], None]
+    emit_status: Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class ManagerReorderOperations(ManagerListOperations):
     """Nominal operation port consumed by ManagerReorderController."""
 
     list_widget: Any
     item_from_list_item: Callable[[Any], Any]
     item_id: Callable[[Any], str]
-    item_name_singular: str
-    item_name_plural: str
     reorder_items: Callable[[int, int], None]
-    emit_items_changed: Callable[[], None]
-    update_item_list: Callable[[], None]
-    emit_status: Callable[[str], None]
 
 
 class ManagerReorderController:
