@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import PurePath
 
-from docutils.core import publish_parts
 from python_introspect import DocstringInfo
 
 DEFAULT_HELP_DOCUMENT_MAX_CHARS = 50_000
@@ -101,6 +101,10 @@ class HelpDocument:
         """Render reStructuredText safely for Qt's rich-text engine."""
         if self.markup is not HelpDocumentFormat.RESTRUCTURED_TEXT:
             raise ValueError("rendered_html() is only valid for reStructuredText documents")
+        try:
+            from docutils.core import publish_parts
+        except ImportError:
+            return f"<pre>{html.escape(self.content)}</pre>"
         parts = publish_parts(
             self.content,
             writer_name="html5",
