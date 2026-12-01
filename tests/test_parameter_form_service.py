@@ -235,3 +235,18 @@ def test_declared_nested_field_path_fails_on_missing_or_mismatched_owner() -> No
             "primary",
             MatchClause,
         )
+
+
+def test_declared_nested_field_path_takes_the_lazy_counterpart_of_its_declared_type() -> None:
+    """A lazy configuration holds a nested value as its type's lazy counterpart; it is the
+    same declared field (a view's lazy settings rooted at one group reach this)."""
+    from objectstate.lazy_factory import LazyDataclassFactory
+
+    lazy_nested = LazyDataclassFactory.make_lazy_simple(NestedConfig)
+    assert lazy_nested is not NestedConfig
+    service = ParameterFormService()
+    assert service.resolve_declared_field_path(NestedConfigOwner, "primary", lazy_nested) == "primary"
+    with pytest.raises(ValueError, match="declares NestedConfig"):
+        service.resolve_declared_field_path(
+            NestedConfigOwner, "primary", LazyDataclassFactory.make_lazy_simple(MatchClause)
+        )

@@ -27,6 +27,7 @@ from objectstate import (
     DottedFieldPath,
     ObjectState,
     UIParameterVisibilityRequest,
+    get_base_type_for_lazy,
     has_lazy_resolution,
     should_hide_ui_parameter,
 )
@@ -648,12 +649,19 @@ class ParameterFormService:
             raise ValueError(f"{parent_type.__name__} has no declared field {param_name!r}.")
 
         declared_type = self._unwrap_optional_dataclass_type(field_types[param_name])
-        if declared_type is not param_type:
+        if self._concrete_type(declared_type) is not self._concrete_type(param_type):
             raise ValueError(
                 f"{parent_type.__name__}.{param_name} declares "
                 f"{_type_label(declared_type)}, not {_type_label(param_type)}."
             )
         return param_name
+
+    @staticmethod
+    def _concrete_type(declared: type) -> type:
+        """The dataclass a lazy counterpart stands for (``LazyInputSettings`` for
+        ``InputSettings``), or the type itself: a lazy configuration holds its nested fields
+        as their lazy counterparts, and they are still the declared fields."""
+        return get_base_type_for_lazy(declared) or declared
 
     def generate_field_ids_direct(self, base_field_id: str, param_name: str) -> dict[str, str]:
         """Generate field IDs directly without artificial complexity."""
