@@ -8,6 +8,8 @@ from typing import Any
 
 from objectstate import LazyDefaultPlaceholderService, ObjectState
 
+from formbridge.forms.parameter_form_constants import CONSTANTS
+
 
 class PlaceholderWording(ABC):
     """The text an unset field shows for the value it resolves to. A member may read where
@@ -26,3 +28,7 @@ class PrefixWording(PlaceholderWording):
 
     def text(self, state: ObjectState, path: str, value: Any) -> str | None:
         return LazyDefaultPlaceholderService._format_placeholder_text(value, self.prefix)
+
+
+DEFAULT_WORDING = PrefixWording(CONSTANTS.DEFAULT_PLACEHOLDER_PREFIX)
+"""What a form words an inherited value with when its host names no wording."""

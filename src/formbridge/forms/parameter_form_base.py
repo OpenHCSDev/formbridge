@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from formbridge.forms.parameter_form_constants import CONSTANTS
-from formbridge.forms.placeholder_wording import PlaceholderWording, PrefixWording
+from formbridge.forms.placeholder_wording import DEFAULT_WORDING, PlaceholderWording
 
 
 @dataclass
@@ -35,7 +35,7 @@ class ParameterFormConfig:
     parameter_info: dict | None = None
     is_global_config_editing: bool = False
     global_config_type: type | None = None
-    placeholder_wording: PlaceholderWording = PrefixWording(CONSTANTS.DEFAULT_PLACEHOLDER_PREFIX)
+    placeholder_wording: PlaceholderWording = DEFAULT_WORDING
     use_scroll_area: bool | None = None
     enable_debug: bool = False
     debug_target_params: set | None = None
