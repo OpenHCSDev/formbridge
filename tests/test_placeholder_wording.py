@@ -31,3 +31,15 @@ def test_a_wording_member_reads_where_the_value_comes_from():
 
     config = ParameterFormConfig(field_id="", placeholder_wording=SourceWording())
     assert config.placeholder_wording.text(state(scope_id="plate"), "retries", 3) == "from plate: 3"
+
+
+def test_a_wording_names_no_source_unless_its_member_does():
+    class ScopeSource(PlaceholderWording):
+        def text(self, state, path, value):
+            return str(value)
+
+        def source(self, state, path):
+            return f"from {state.scope_id}"
+
+    assert PrefixWording("Global").source(state(), "retries") is None
+    assert ScopeSource().source(state(scope_id="plate"), "retries") == "from plate"

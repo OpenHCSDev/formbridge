@@ -12,12 +12,18 @@ from formbridge.forms.parameter_form_constants import CONSTANTS
 
 
 class PlaceholderWording(ABC):
-    """The text an unset field shows for the value it resolves to. A member may read where
-    the value comes from (`ObjectState.get_provenance`); the form only asks."""
+    """How a form words where a field's value comes from: the text an unset field shows for
+    the value it resolves to, and a line naming the value's source. A member may read the
+    source from `ObjectState.get_provenance`; the form only asks."""
 
     @abstractmethod
     def text(self, state: ObjectState, path: str, value: Any) -> str | None:
         """The placeholder for ``path`` in ``state``, resolved to ``value``; None shows none."""
+
+    def source(self, state: ObjectState, path: str) -> str | None:
+        """The line under the field's label naming where its value comes from; None shows
+        no line."""
+        return None
 
 
 @dataclass(frozen=True)
