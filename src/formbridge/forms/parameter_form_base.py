@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from formbridge.forms.parameter_form_constants import CONSTANTS
+from formbridge.forms.placeholder_wording import PlaceholderWording, PrefixWording
 
 
 @dataclass
@@ -21,7 +22,7 @@ class ParameterFormConfig:
         parameter_info: Optional parameter information dictionary
         is_global_config_editing: Whether editing global configuration
         global_config_type: Type of global configuration being edited
-        placeholder_prefix: Prefix for placeholder text
+        placeholder_wording: How an unset field words the value it inherits
         use_scroll_area: Whether to use scroll area (PyQt only)
         enable_debug: Whether to enable debug logging
         debug_target_params: Set of parameters to debug
@@ -34,7 +35,7 @@ class ParameterFormConfig:
     parameter_info: dict | None = None
     is_global_config_editing: bool = False
     global_config_type: type | None = None
-    placeholder_prefix: str = CONSTANTS.DEFAULT_PLACEHOLDER_PREFIX
+    placeholder_wording: PlaceholderWording = PrefixWording(CONSTANTS.DEFAULT_PLACEHOLDER_PREFIX)
     use_scroll_area: bool | None = None
     enable_debug: bool = False
     debug_target_params: set | None = None

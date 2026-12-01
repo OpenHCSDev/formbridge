@@ -25,7 +25,6 @@ from typing import Any, get_args, get_origin, get_type_hints
 from objectstate import (
     DataclassFieldAccess,
     DottedFieldPath,
-    LazyDefaultPlaceholderService,
     ObjectState,
     UIParameterVisibilityRequest,
     has_lazy_resolution,
@@ -789,33 +788,6 @@ class ParameterFormService:
         )
 
         return self.analyze_parameters(nested_input)
-
-    def get_placeholder_text(
-        self, param_name: str, obj_type: type, placeholder_prefix: str = "Pipeline default"
-    ) -> str | None:
-        """
-        Get placeholder text from the lazy-resolution context.
-
-        Context must be established by the caller using config_context() before calling this method.
-        This allows the caller to build proper context stacks (parent + overlay) for accurate
-        placeholder resolution.
-
-        Args:
-            param_name: Name of the parameter to get placeholder for
-            obj_type: The specific dataclass type (GlobalPipelineConfig or PipelineConfig)
-            placeholder_prefix: Prefix for the placeholder text
-
-        Returns:
-            Formatted placeholder text or None if no resolution possible
-
-        The editing mode is derived from the dataclass type's lazy resolution capabilities:
-        - Has lazy resolution (PipelineConfig) → orchestrator config editing
-        - No lazy resolution (GlobalPipelineConfig) → global config editing
-        """
-        # Service just resolves placeholders, caller manages context
-        return LazyDefaultPlaceholderService.get_lazy_resolved_placeholder(
-            obj_type, param_name, placeholder_prefix
-        )
 
     def reset_nested_managers(
         self, nested_managers: NestedManagerMap, obj_type: type, current_config
