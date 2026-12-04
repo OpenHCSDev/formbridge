@@ -45,7 +45,7 @@ def test_a_wording_names_no_source_unless_its_member_does():
     assert ScopeSource().source(state(scope_id="plate"), "retries") == "from plate"
 
 
-def test_update_reset_button_styling_uses_compact_symbol_and_hides_without_override():
+def test_update_reset_button_styling_uses_compact_symbol_and_stays_visible():
     from types import SimpleNamespace
     from formbridge.utils.styling_utils import RESET_BUTTON_SYMBOL, update_reset_button_styling
 
@@ -78,7 +78,7 @@ def test_update_reset_button_styling_uses_compact_symbol_and_hides_without_overr
     btn = FakeButton()
     update_reset_button_styling(btn, s, "", "retries")
     assert btn.text == RESET_BUTTON_SYMBOL
-    assert btn.visible is False
+    assert btn.visible is True
     assert btn._font.underlined is False
 
     s.update_parameter("retries", 7)
@@ -95,12 +95,15 @@ def test_update_reset_button_styling_uses_compact_symbol_and_hides_without_overr
 
     s.reset_parameter("retries")
     update_reset_button_styling(btn, s, "", "retries")
-    assert btn.visible is False
+    assert btn.visible is True
+    assert btn._font.underlined is False
     s.mark_saved()
     update_reset_button_styling(btn, s, "", "retries")
-    assert btn.visible is False
+    assert btn.visible is True
+    assert btn._font.underlined is False
 
-    # Inherited field dirty from an unsaved ancestor change has no local override to reset.
+    # Inherited field dirty from an unsaved ancestor change keeps reset visible without underline.
     ancestor_dirty = SimpleNamespace(dirty_fields={"retries"}, signature_diff_fields=set())
     update_reset_button_styling(btn, ancestor_dirty, "", "retries")
-    assert btn.visible is False
+    assert btn.visible is True
+    assert btn._font.underlined is False
