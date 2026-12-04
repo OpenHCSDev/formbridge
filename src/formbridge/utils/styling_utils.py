@@ -11,17 +11,15 @@ def get_field_indicators(state, field_id, param_name):
 
 
 def update_reset_button_styling(button, state, field_id, field_name):
-    """Apply compact override-only reset button styling (* and _) from state indicators.
+    """Apply compact reset button styling (* and _) from state indicators.
 
-    The reset button is shown only when this scope's own parameter value differs from its
-    reset target (`signature_diff_fields`), not when an inherited field merely reflects an
-    unsaved ancestor edit (`dirty_fields`).
+    Every option keeps its own visible compact reset button; ``*`` marks unsaved
+    changes and underline marks a local override relative to its reset target.
     """
     has_star, has_underline = get_field_indicators(state, field_id, field_name)
 
     text = f"*{RESET_BUTTON_SYMBOL}" if has_star else RESET_BUTTON_SYMBOL
     button.setText(text)
-    button.setVisible(has_underline)
 
     # Apply underline via font (doesn't affect stylesheet)
     font = button.font()
