@@ -25,6 +25,10 @@ class PlaceholderWording(ABC):
         no line."""
         return None
 
+    def tooltip(self, state: ObjectState, path: str) -> str | None:
+        """Optional hover tooltip naming where the field's value comes from."""
+        return None
+
 
 @dataclass(frozen=True)
 class PrefixWording(PlaceholderWording):

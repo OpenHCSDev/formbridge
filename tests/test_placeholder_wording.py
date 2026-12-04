@@ -43,3 +43,57 @@ def test_a_wording_names_no_source_unless_its_member_does():
 
     assert PrefixWording("Global").source(state(), "retries") is None
     assert ScopeSource().source(state(scope_id="plate"), "retries") == "from plate"
+
+
+def test_update_reset_button_styling_uses_compact_symbol_and_hides_without_override():
+    from types import SimpleNamespace
+    from formbridge.utils.styling_utils import RESET_BUTTON_SYMBOL, update_reset_button_styling
+
+    class FakeFont:
+        def __init__(self):
+            self.underlined = False
+
+        def setUnderline(self, value: bool) -> None:
+            self.underlined = value
+
+    class FakeButton:
+        def __init__(self):
+            self.text = ""
+            self.visible = True
+            self._font = FakeFont()
+
+        def setText(self, text: str) -> None:
+            self.text = text
+
+        def setVisible(self, visible: bool) -> None:
+            self.visible = visible
+
+        def font(self) -> FakeFont:
+            return self._font
+
+        def setFont(self, font: FakeFont) -> None:
+            self._font = font
+
+    s = state()
+    btn = FakeButton()
+    update_reset_button_styling(btn, s, "", "retries")
+    assert btn.text == RESET_BUTTON_SYMBOL
+    assert btn.visible is False
+    assert btn._font.underlined is False
+
+    s.update_parameter("retries", 7)
+    update_reset_button_styling(btn, s, "", "retries")
+    assert btn.text == f"*{RESET_BUTTON_SYMBOL}"
+    assert btn.visible is True
+    assert btn._font.underlined is True
+
+    s.mark_saved()
+    update_reset_button_styling(btn, s, "", "retries")
+    assert btn.text == RESET_BUTTON_SYMBOL
+    assert btn.visible is True
+    assert btn._font.underlined is True
+
+    s.reset_parameter("retries")
+    s.mark_saved()
+    update_reset_button_styling(btn, s, "", "retries")
+    assert btn.visible is False

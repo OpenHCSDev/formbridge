@@ -1,5 +1,8 @@
 """Shared utilities for field styling indicators (* and _)."""
 
+RESET_BUTTON_SYMBOL = "↺"
+RESET_BUTTON_TOOLTIP = "Reset to inherited/default value"
+
 
 def get_field_indicators(state, field_id, param_name):
     """Returns (has_star, has_underline) for a field."""
@@ -8,21 +11,17 @@ def get_field_indicators(state, field_id, param_name):
 
 
 def update_reset_button_styling(button, state, field_id, field_name):
-    """Apply * and _ styling to a reset button.
+    """Apply compact override-only reset button styling (* and _) from state indicators.
 
-    Args:
-        button: QPushButton to style
-        state: ObjectState instance
-        field_id: Manager's field_id
-        field_name: Name of the field (e.g., 'enabled')
+    The reset button is shown only when the field actually holds an override or
+    unsaved change relative to its signature/inherited default.
     """
     has_star, has_underline = get_field_indicators(state, field_id, field_name)
+    has_override = has_underline or has_star
 
-    # Update text with * prefix
-    text = "Reset"
-    if has_star:
-        text = "*" + text
+    text = f"*{RESET_BUTTON_SYMBOL}" if has_star else RESET_BUTTON_SYMBOL
     button.setText(text)
+    button.setVisible(has_override)
 
     # Apply underline via font (doesn't affect stylesheet)
     font = button.font()
