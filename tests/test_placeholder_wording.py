@@ -94,6 +94,13 @@ def test_update_reset_button_styling_uses_compact_symbol_and_hides_without_overr
     assert btn._font.underlined is True
 
     s.reset_parameter("retries")
+    update_reset_button_styling(btn, s, "", "retries")
+    assert btn.visible is False
     s.mark_saved()
     update_reset_button_styling(btn, s, "", "retries")
+    assert btn.visible is False
+
+    # Inherited field dirty from an unsaved ancestor change has no local override to reset.
+    ancestor_dirty = SimpleNamespace(dirty_fields={"retries"}, signature_diff_fields=set())
+    update_reset_button_styling(btn, ancestor_dirty, "", "retries")
     assert btn.visible is False
