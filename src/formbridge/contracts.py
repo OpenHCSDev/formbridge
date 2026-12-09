@@ -7,7 +7,7 @@ import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, fields
-from functools import cache, wraps
+from functools import cache, cached_property, wraps
 from typing import Self, cast, get_type_hints
 
 from python_introspect import (
@@ -20,6 +20,8 @@ SCHEMA_VERSION = "formbridge.v1"
 """Schema of every formbridge result envelope."""
 AGENT_PARAMETER_DESCRIPTION_METADATA_KEY = "agent_parameter_description"
 AGENT_PARAMETER_PRODUCER_OUTPUT_CONTRACT_METADATA_KEY = "agent_parameter_producer_output_contract"
+AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY = "agent_request_factory_excluded"
+"""Field metadata marking an init field the caller never supplies through ``from_fields``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +57,55 @@ class AgentCliRequest(ABC):
         raise NotImplementedError
 
 
+class _BoundRequestFactory:
+    """One owner's ``from_fields``; its signature is read when someone asks."""
+
+    def __init__(self, owner: type, build) -> None:
+        self._owner = owner
+        self._build = build
+        self.__qualname__ = f"{owner.__qualname__}.from_fields"
+        self.__name__ = "from_fields"
+
+    def __call__(self, **kwargs):
+        return self._build(self._owner, **kwargs)
+
+    @cached_property
+    def __signature__(self) -> inspect.Signature:
+        return inspect.Signature(
+            self._owner.request_factory_parameters(),
+            return_annotation=self._owner,
+        )
+
+    @cached_property
+    def __annotations__(self) -> dict[str, object]:
+        return {
+            parameter.name: parameter.annotation
+            for parameter in self.__signature__.parameters.values()
+        }
+
+
+class _DataclassRequestFactory:
+    """Class-level ``from_fields`` that exposes its owner's declared parameters.
+
+    Callers read a request's tool and CLI surface from ``from_fields``'s
+    signature and type hints, so each owning class gets one bound factory whose
+    signature is its ``request_factory_parameters``. The signature is computed
+    on first read, after ``@dataclass`` has run.
+    """
+
+    __slots__ = ("_build", "_bound")
+
+    def __init__(self, build) -> None:
+        self._build = build
+        self._bound: dict[type, _BoundRequestFactory] = {}
+
+    def __get__(self, instance: object, owner: type) -> _BoundRequestFactory:
+        bound = self._bound.get(owner)
+        if bound is None:
+            self._bound[owner] = bound = _BoundRequestFactory(owner, self._build)
+        return bound
+
+
 class AgentDataclassCliRequest(AgentCliRequest):
     """CLI capability of a DTO whose declared fields are its tool input shape.
 
@@ -64,14 +115,33 @@ class AgentDataclassCliRequest(AgentCliRequest):
     """
 
     @classmethod
+    def request_factory_parameters(cls) -> tuple[inspect.Parameter, ...]:
+        """The keyword parameters ``from_fields`` accepts: the DTO's init fields."""
+        annotations = get_type_hints(cls, include_extras=True)
+        excluded = {
+            declared_field.name
+            for declared_field in fields(cls)
+            if declared_field.metadata.get(AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY)
+        }
+        return tuple(
+            parameter.replace(
+                kind=inspect.Parameter.KEYWORD_ONLY,
+                annotation=annotations[parameter.name],
+            )
+            for parameter in inspect.signature(cls).parameters.values()
+            if parameter.name not in excluded
+        )
+
+    @_DataclassRequestFactory
     def from_fields(cls, **kwargs) -> Self:
         return dataclass_from_mapping(cls, kwargs)
 
     @classmethod
     def agent_cli_factory(cls):
+        factory = cls.from_fields
         parameters = inspect.signature(cls).parameters
 
-        @wraps(cls, updated=())
+        @wraps(factory, updated=())
         def from_cli_fields(**kwargs):
             # Keep Python's constructor marker out of the typed wire codec.
             # Omitting that field lets its actual declared factory run once.
@@ -79,25 +149,25 @@ class AgentDataclassCliRequest(AgentCliRequest):
                 if (
                     declared_field.init
                     and declared_field.default_factory is not MISSING
-                    and kwargs.get(declared_field.name) is parameters[declared_field.name].default
+                    and declared_field.name in kwargs
+                    and kwargs[declared_field.name] is parameters[declared_field.name].default
                 ):
                     kwargs.pop(declared_field.name)
-            return cls.from_fields(**kwargs)
+            return factory(**kwargs)
 
         return from_cli_fields
 
     @classmethod
     def agent_cli_argument_specs(cls) -> tuple[AgentCliArgumentSpec, ...]:
-        annotations = get_type_hints(cls)
         return (
             *super().agent_cli_argument_specs(),
             *(
                 AgentCliArgumentSpec(
-                    field_name=declared_field.name,
+                    field_name=parameter.name,
                     action=argparse.BooleanOptionalAction,
                 )
-                for declared_field in fields(cls)
-                if declared_field.init and annotations[declared_field.name] is bool
+                for parameter in cls.request_factory_parameters()
+                if parameter.annotation is bool
             ),
         )
 
