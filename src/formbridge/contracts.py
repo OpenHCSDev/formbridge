@@ -22,6 +22,12 @@ AGENT_PARAMETER_DESCRIPTION_METADATA_KEY = "agent_parameter_description"
 AGENT_PARAMETER_PRODUCER_OUTPUT_CONTRACT_METADATA_KEY = "agent_parameter_producer_output_contract"
 AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY = "agent_request_factory_excluded"
 """Field metadata marking an init field the caller never supplies through ``from_fields``."""
+AGENT_REQUEST_FACTORY_FLATTENED_METADATA_KEY = "agent_request_factory_flattened"
+"""Field metadata marking a nested dataclass field whose own fields are the caller's parameters.
+
+The field's default instance supplies each flattened parameter's default, so a
+request states its tool-specific defaults once, as the nested value it starts from.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +61,72 @@ class AgentCliRequest(ABC):
     @abstractmethod
     def as_tool_arguments(self) -> JsonObject:
         raise NotImplementedError
+
+
+@dataclass(frozen=True, slots=True)
+class _FlattenedRequestField:
+    """One nested dataclass field whose fields a request's caller supplies directly."""
+
+    name: str
+    nested_type: type
+    default: object
+
+    @classmethod
+    def of(cls, owner: type, declared_field) -> _FlattenedRequestField:
+        nested_type = get_type_hints(owner)[declared_field.name]
+        if declared_field.default is not MISSING:
+            default = declared_field.default
+        elif declared_field.default_factory is not MISSING:
+            default = declared_field.default_factory()
+        else:
+            default = None
+        return cls(declared_field.name, nested_type, default)
+
+    def parameter_default(self, nested_field) -> object:
+        """The request's default value for one nested field, or none when required."""
+        if self.default is not None:
+            return getattr(self.default, nested_field.name)
+        if nested_field.default is not MISSING:
+            return nested_field.default
+        if nested_field.default_factory is not MISSING:
+            return nested_field.default_factory()
+        return inspect.Parameter.empty
+
+    def parameters(self) -> tuple[inspect.Parameter, ...]:
+        annotations = get_type_hints(self.nested_type, include_extras=True)
+        return tuple(
+            inspect.Parameter(
+                nested_field.name,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=self.parameter_default(nested_field),
+                annotation=annotations[nested_field.name],
+            )
+            for nested_field in fields(self.nested_type)
+            if nested_field.init
+        )
+
+    def collect(self, values: dict[str, object]) -> object:
+        """Pop this field's parameters from ``values`` and build its nested value."""
+        supplied = {
+            parameter.name: values.pop(parameter.name)
+            for parameter in self.parameters()
+            if parameter.name in values
+        }
+        return dataclass_from_mapping(
+            self.nested_type,
+            {
+                **{
+                    parameter.name: parameter.default
+                    for parameter in self.parameters()
+                    if parameter.default is not inspect.Parameter.empty
+                },
+                **supplied,
+            },
+        )
+
+    def spread(self, payload: dict[str, object]) -> None:
+        """Replace this field's nested JSON object in ``payload`` by its fields."""
+        payload.update(payload.pop(self.name))
 
 
 class _BoundRequestFactory:
@@ -123,18 +195,39 @@ class AgentDataclassCliRequest(AgentCliRequest):
             for declared_field in fields(cls)
             if declared_field.metadata.get(AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY)
         }
-        return tuple(
-            parameter.replace(
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                annotation=annotations[parameter.name],
+        flattened = {
+            flattened_field.name: flattened_field
+            for flattened_field in cls.flattened_request_fields()
+        }
+        parameters: list[inspect.Parameter] = []
+        for parameter in inspect.signature(cls).parameters.values():
+            if parameter.name in excluded:
+                continue
+            if parameter.name in flattened:
+                parameters.extend(flattened[parameter.name].parameters())
+                continue
+            parameters.append(
+                parameter.replace(
+                    kind=inspect.Parameter.KEYWORD_ONLY,
+                    annotation=annotations[parameter.name],
+                )
             )
-            for parameter in inspect.signature(cls).parameters.values()
-            if parameter.name not in excluded
+        return tuple(parameters)
+
+    @classmethod
+    def flattened_request_fields(cls) -> tuple[_FlattenedRequestField, ...]:
+        return tuple(
+            _FlattenedRequestField.of(cls, declared_field)
+            for declared_field in fields(cls)
+            if declared_field.metadata.get(AGENT_REQUEST_FACTORY_FLATTENED_METADATA_KEY)
         )
 
     @_DataclassRequestFactory
     def from_fields(cls, **kwargs) -> Self:
-        return dataclass_from_mapping(cls, kwargs)
+        values = dict(kwargs)
+        for flattened_field in cls.flattened_request_fields():
+            values[flattened_field.name] = flattened_field.collect(values)
+        return dataclass_from_mapping(cls, values)
 
     @classmethod
     def agent_cli_factory(cls):
@@ -172,7 +265,10 @@ class AgentDataclassCliRequest(AgentCliRequest):
         )
 
     def as_tool_arguments(self) -> JsonObject:
-        return cast(JsonObject, to_jsonable(self))
+        payload = cast(dict[str, object], to_jsonable(self))
+        for flattened_field in self.flattened_request_fields():
+            flattened_field.spread(payload)
+        return cast(JsonObject, payload)
 
 
 @dataclass(frozen=True, slots=True)
