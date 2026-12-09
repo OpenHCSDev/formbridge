@@ -51,6 +51,31 @@ class AgentCliArgumentSpec:
     help: str | None = None
 
 
+AGENT_CLI_ARGUMENT_METADATA_KEY = "agent_cli_argument"
+"""Field metadata holding a :class:`CliArgument`: how one field is spelled on the CLI."""
+
+
+@dataclass(frozen=True, slots=True)
+class CliArgument:
+    """The CLI spelling of one request field, declared on the field itself."""
+
+    help: str | None = None
+    positional: bool = False
+    flags: tuple[str, ...] = ()
+    nargs: str | int | None = None
+    action: str | type[argparse.Action] | None = None
+
+    def for_field(self, field_name: str) -> AgentCliArgumentSpec:
+        return AgentCliArgumentSpec(
+            field_name=field_name,
+            flags=self.flags,
+            positional=self.positional,
+            nargs=self.nargs,
+            action=self.action,
+            help=self.help,
+        )
+
+
 class AgentCliRequest(ABC):
     """Nominal request DTO that declares generated CLI argument projection."""
 
@@ -290,15 +315,30 @@ class AgentDataclassCliRequest(AgentCliRequest):
 
     @classmethod
     def agent_cli_argument_specs(cls) -> tuple[AgentCliArgumentSpec, ...]:
-        return (
+        """Declared argument specs, plus ``--x/--no-x`` for undeclared bool fields."""
+        declared = (
             *super().agent_cli_argument_specs(),
+            *(
+                cli_argument.for_field(declared_field.name)
+                for owner in (
+                    cls,
+                    *(flattened.nested_type for flattened in cls.flattened_request_fields()),
+                )
+                for declared_field in fields(owner)
+                if (cli_argument := declared_field.metadata.get(AGENT_CLI_ARGUMENT_METADATA_KEY))
+                is not None
+            ),
+        )
+        declared_names = {spec.field_name for spec in declared}
+        return (
+            *declared,
             *(
                 AgentCliArgumentSpec(
                     field_name=parameter.name,
                     action=argparse.BooleanOptionalAction,
                 )
                 for parameter in cls.request_factory_parameters()
-                if parameter.annotation is bool
+                if parameter.annotation is bool and parameter.name not in declared_names
             ),
         )
 
