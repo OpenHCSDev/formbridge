@@ -28,6 +28,15 @@ AGENT_REQUEST_FACTORY_FLATTENED_METADATA_KEY = "agent_request_factory_flattened"
 The field's default instance supplies each flattened parameter's default, so a
 request states its tool-specific defaults once, as the nested value it starts from.
 """
+AGENT_REQUEST_FACTORY_FLATTENED_DEFAULTS_METADATA_KEY = (
+    "agent_request_factory_flattened_defaults"
+)
+"""Per-request defaults for some of a flattened field's parameters.
+
+A request whose tool defaults differ from the nested type's own defaults (a
+navigation request that shows the layer, where the options default to leaving
+visibility unchanged) declares those parameter defaults here.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +79,7 @@ class _FlattenedRequestField:
     name: str
     nested_type: type
     default: object
+    parameter_defaults: Mapping[str, object]
 
     @classmethod
     def of(cls, owner: type, declared_field) -> _FlattenedRequestField:
@@ -80,10 +90,25 @@ class _FlattenedRequestField:
             default = declared_field.default_factory()
         else:
             default = None
-        return cls(declared_field.name, nested_type, default)
+        parameter_defaults = dict(
+            declared_field.metadata.get(
+                AGENT_REQUEST_FACTORY_FLATTENED_DEFAULTS_METADATA_KEY, {}
+            )
+        )
+        unknown = sorted(
+            set(parameter_defaults) - {nested.name for nested in fields(nested_type)}
+        )
+        if unknown:
+            raise TypeError(
+                f"{owner.__qualname__}.{declared_field.name} declares defaults for "
+                f"fields {nested_type.__qualname__} does not have: {unknown}."
+            )
+        return cls(declared_field.name, nested_type, default, parameter_defaults)
 
     def parameter_default(self, nested_field) -> object:
         """The request's default value for one nested field, or none when required."""
+        if nested_field.name in self.parameter_defaults:
+            return self.parameter_defaults[nested_field.name]
         if self.default is not None:
             return getattr(self.default, nested_field.name)
         if nested_field.default is not MISSING:
@@ -187,13 +212,23 @@ class AgentDataclassCliRequest(AgentCliRequest):
     """
 
     @classmethod
-    def request_factory_parameters(cls) -> tuple[inspect.Parameter, ...]:
-        """The keyword parameters ``from_fields`` accepts: the DTO's init fields."""
-        annotations = get_type_hints(cls, include_extras=True)
-        excluded = {
+    def request_factory_excluded_names(cls) -> frozenset[str]:
+        """Init fields the caller never supplies, so tool arguments never carry them."""
+        return frozenset(
             declared_field.name
             for declared_field in fields(cls)
             if declared_field.metadata.get(AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY)
+        )
+
+    @classmethod
+    def request_factory_parameters(cls) -> tuple[inspect.Parameter, ...]:
+        """The keyword parameters ``from_fields`` accepts: the DTO's init fields."""
+        annotations = get_type_hints(cls, include_extras=True)
+        excluded = cls.request_factory_excluded_names()
+        default_factories = {
+            declared_field.name: declared_field.default_factory
+            for declared_field in fields(cls)
+            if declared_field.default_factory is not MISSING
         }
         flattened = {
             flattened_field.name: flattened_field
@@ -210,6 +245,9 @@ class AgentDataclassCliRequest(AgentCliRequest):
                 parameter.replace(
                     kind=inspect.Parameter.KEYWORD_ONLY,
                     annotation=annotations[parameter.name],
+                    default=default_factories[parameter.name]()
+                    if parameter.name in default_factories
+                    else parameter.default,
                 )
             )
         return tuple(parameters)
@@ -266,6 +304,8 @@ class AgentDataclassCliRequest(AgentCliRequest):
 
     def as_tool_arguments(self) -> JsonObject:
         payload = cast(dict[str, object], to_jsonable(self))
+        for excluded_name in self.request_factory_excluded_names():
+            del payload[excluded_name]
         for flattened_field in self.flattened_request_fields():
             flattened_field.spread(payload)
         return cast(JsonObject, payload)
