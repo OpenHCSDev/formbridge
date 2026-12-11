@@ -501,9 +501,9 @@ class ObjectStateFieldMutationService:
             if self._before_mutation is not None:
                 self._before_mutation(request.object_state_scope_id)
             if request.reset:
-                state.reset_parameter(request.field_path)
+                state.edit_state.reset_parameter(request.field_path)
             else:
-                state.update_parameter(
+                state.edit_state.update_parameter(
                     request.field_path,
                     self._converted_value(state, request),
                 )
