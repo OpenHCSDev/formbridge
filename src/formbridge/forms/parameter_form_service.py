@@ -649,7 +649,7 @@ class ParameterFormService:
             raise ValueError(f"{parent_type.__name__} has no declared field {param_name!r}.")
 
         declared_type = self._unwrap_optional_dataclass_type(field_types[param_name])
-        if self._concrete_type(declared_type) is not self._concrete_type(param_type):
+        if not issubclass(self._concrete_type(param_type), self._concrete_type(declared_type)):
             raise ValueError(
                 f"{parent_type.__name__}.{param_name} declares "
                 f"{_type_label(declared_type)}, not {_type_label(param_type)}."
