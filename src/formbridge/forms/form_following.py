@@ -31,6 +31,11 @@ class FollowedValueView(FollowedFieldView):
     field: Any
     editor: ValueEditing
 
+    @property
+    def refused(self) -> bool:
+        """Whether this native value view is showing refused input."""
+        raise NotImplementedError
+
     def mark(self, changed: bool) -> None:
         raise NotImplementedError
 
@@ -83,6 +88,11 @@ class FollowingForm:
     def finish(self) -> None:
         for view in self.values.values():
             view.editor.finish()
+
+    @property
+    def refused(self) -> bool:
+        """Whether any editor is showing a refusal of what was typed."""
+        return any(row.refused for row in self.values.values())
 
     def filter_parts(self, term: str) -> None:
         for part in self.parts:
