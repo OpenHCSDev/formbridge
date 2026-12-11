@@ -19,7 +19,6 @@ from objectstate import DottedFieldPath, ObjectState
 from python_introspect import (
     ParameterInfo,
     UnifiedParameterAnalyzer,
-    declared_field_label,
     optional_member_type,
     resolve_annotated,
     resolve_optional,
@@ -223,10 +222,9 @@ class DeclaredField:
 
     @property
     def label(self) -> str:
-        return (
-            declared_field_label(self.annotation)
-            or FieldDisplayText.from_field_name(self.declaration.name).display_name
-        )
+        return FieldDisplayText.from_annotation(
+            self.declaration.name, self.annotation
+        ).display_name
 
     @property
     def help(self) -> str:
