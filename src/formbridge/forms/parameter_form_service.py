@@ -617,7 +617,7 @@ class ParameterFormService:
         Returns:
             Dictionary with display information
         """
-        text = FieldDisplayText.from_field_name(param_name)
+        text = FieldDisplayText.from_annotation(param_name, param_type)
         return {
             "display_name": text.display_name,
             "field_label": text.field_label,

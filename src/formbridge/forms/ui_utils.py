@@ -10,15 +10,29 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from python_introspect import declared_field_label
+
 
 @dataclass(frozen=True)
 class FieldDisplayText:
-    """Canonical display strings derived from a parameter field name."""
+    """Display strings from a declared label or the parameter field name."""
 
     display_name: str
     field_label: str
     checkbox_label: str
     group_title: str
+
+    @classmethod
+    def from_annotation(cls, name: str, annotation: object) -> "FieldDisplayText":
+        label = declared_field_label(annotation)
+        if not label:
+            return cls.from_field_name(name)
+        return cls(
+            display_name=label,
+            field_label=label,
+            checkbox_label=label,
+            group_title=label,
+        )
 
     @classmethod
     def from_field_name(cls, name: str) -> "FieldDisplayText":
