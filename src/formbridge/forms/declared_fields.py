@@ -237,11 +237,12 @@ class DeclaredField:
 
     @cached_property
     def search_text(self) -> str:
-        """What a search over the form matches: this label and every enclosing group's."""
-        return " ".join(
-            DeclaredField(self.state, step).label
+        """Search the concrete labels, declared help, and field path in every backend."""
+        labels = " ".join(
+            type(self)(self.state, step).label
             for step in self.state.parameter_structure.ancestors(self.path)
-        ).lower()
+        )
+        return f"{labels} {self.help} {self.path.value}".lower()
 
     @property
     def member(self) -> DeclaredField:
