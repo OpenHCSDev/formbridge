@@ -47,11 +47,15 @@ class ValueEditing(DeclaredViews):
 
     def send(self, value: object) -> None:
         try:
-            self.field.edit(value)
+            self.write_value(value)
         except (TypeError, ValueError) as error:
             self.refuse(error)
         else:
             self.clear_feedback()
+
+    def write_value(self, value: object) -> None:
+        """Commit through the field; native dispatchers override the write transport."""
+        self.field.edit(value)
 
     def refuse(self, error: Exception) -> None:
         self.display_feedback(str(error))
