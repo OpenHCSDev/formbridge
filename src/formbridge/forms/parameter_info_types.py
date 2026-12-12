@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, is_dataclass
 
 from objectstate.lazy_factory import get_base_type_for_lazy
-from python_introspect import optional_member_type, resolve_annotated
+from python_introspect import MemberFamily, optional_member_type, resolve_annotated, resolve_optional
 
 from formbridge.forms.parameter_value_contracts import ParameterValue
 
@@ -132,6 +132,28 @@ class DirectDataclassInfo(ParameterInfo):
 
 
 @dataclass
+class MemberFamilyInfo(DirectDataclassInfo):
+    """A choice of concrete values, with fields edited by the selected member's view."""
+
+    @staticmethod
+    def matches(param_type: type) -> bool:
+        if is_dataclass(param_type) and _InlineDataclassWidgetCatalog.has_factory_for(param_type):
+            return False
+        return MemberFamily.declared_by(param_type) is not None
+
+    @property
+    def member_family(self) -> MemberFamily:
+        family = MemberFamily.declared_by(resolve_optional(resolve_annotated(self.type)))
+        if family is None:
+            raise TypeError(f"{self.type!r} does not declare a member family")
+        return family
+
+    def nested_form(self, service, analysis):
+        # The member editor owns its live, scoped nested view, including type changes.
+        return None
+
+
+@dataclass
 class OptionalInfo(ParameterInfo):
     """A nullable value; nullability is independent of its member's shape."""
 
@@ -148,6 +170,16 @@ class OptionalDataclassInfo(OptionalInfo, DirectDataclassInfo):
     def matches(param_type: type) -> bool:
         inner_type = optional_member_type(param_type)
         return inner_type is not None and is_dataclass(inner_type)
+
+
+@dataclass
+class OptionalMemberFamilyInfo(OptionalDataclassInfo, MemberFamilyInfo):
+    """Nullable membership composes with the same member payload editor."""
+
+    @staticmethod
+    def matches(param_type: type) -> bool:
+        inner_type = optional_member_type(param_type)
+        return inner_type is not None and MemberFamilyInfo.matches(inner_type)
 
 
 @dataclass
