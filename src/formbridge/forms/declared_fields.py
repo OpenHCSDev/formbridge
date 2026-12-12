@@ -208,6 +208,11 @@ class DeclaredField:
         return self.state.get_resolved_value(self.path.value)
 
     @property
+    def edit_state(self) -> ObjectState:
+        """The saved state this field edits; reads continue through ``state``."""
+        return self.state.edit_state
+
+    @property
     def default(self) -> object:
         return self.declaration.default_value
 
@@ -232,11 +237,12 @@ class DeclaredField:
 
     @cached_property
     def search_text(self) -> str:
-        """What a search over the form matches: this label and every enclosing group's."""
-        return " ".join(
-            DeclaredField(self.state, step).label
+        """Search the concrete labels, declared help, and field path in every backend."""
+        labels = " ".join(
+            type(self)(self.state, step).label
             for step in self.state.parameter_structure.ancestors(self.path)
-        ).lower()
+        )
+        return f"{labels} {self.help} {self.path.value}".lower()
 
     @property
     def member(self) -> DeclaredField:
@@ -252,7 +258,11 @@ class DeclaredField:
     def edit(self, value: object) -> None:
         """Give the field a value accepted by its declaration."""
         self.validate(value)
-        self.state.update_parameter(self.path.value, value)
+        self.edit_state.update_parameter(self.path.value, value)
+
+    def reset(self) -> None:
+        """Reset this field on its saved author, retaining the read context."""
+        self.edit_state.reset_parameter(self.path.value)
 
 
 class OptionalMemberField(DeclaredField):
