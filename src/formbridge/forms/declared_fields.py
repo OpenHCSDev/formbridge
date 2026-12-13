@@ -252,7 +252,11 @@ class DeclaredField:
     def edit(self, value: object) -> None:
         """Give the field a value accepted by its declaration."""
         self.validate(value)
-        self.state.update_parameter(self.path.value, value)
+        self.state.edit_state.update_parameter(self.path.value, value)
+
+    def reset(self) -> None:
+        """Restore the declaration's default on its edit owner."""
+        self.state.edit_state.reset_parameter(self.path.value)
 
 
 class OptionalMemberField(DeclaredField):
