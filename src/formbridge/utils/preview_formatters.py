@@ -135,6 +135,13 @@ def _format_collection(value: Collection, detail=PreviewValueDetail.COMPACT) -> 
 def _format_sequence(value: Sequence, detail=PreviewValueDetail.COMPACT) -> str | None:
     if value and all(isinstance(element, Enum) for element in value):
         return ",".join(str(element.value) for element in value)
+    if value and all(isinstance(element, type) for element in value):
+        formatted = [
+            label
+            for element in value
+            if (label := format_preview_value(element, detail))
+        ]
+        return ",".join(formatted) if formatted else None
     return _format_collection(value, detail)
 
 
