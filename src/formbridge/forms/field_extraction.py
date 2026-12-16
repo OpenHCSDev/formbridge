@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import fields, Field
+from dataclasses import Field
 from typing import Generic, TypeVar
 
 T = TypeVar("T")
@@ -53,24 +53,6 @@ class ComputedExtraction(FieldExtraction[object]):
 def extraction_rule(dataclass_field: Field) -> FieldExtraction | None:
     """The typed extraction rule attached to a dataclass field, if any."""
     return dataclass_field.metadata.get(EXTRACTION_KEY)
-
-
-def extract_all(result_class: type, source: object, parameters: object, field_id: str) -> dict:
-    """Run every extraction rule on the result dataclass and collect the values."""
-    result = {}
-    for f in fields(result_class):
-        rule = extraction_rule(f)
-        if rule is None:
-            continue
-        for name, info in _parameter_items(parameters):
-            value = rule.extract(source, name, info, field_id)
-            if isinstance(rule, ProjectedExtraction):
-                key, val = value
-                result.setdefault(f.name, type(f.default_factory)() if f.default_factory is not type(None) else {})
-                result[f.name][key] = val
-            else:
-                result[f.name] = value
-    return result
 
 
 def _parameter_items(parameters: object):

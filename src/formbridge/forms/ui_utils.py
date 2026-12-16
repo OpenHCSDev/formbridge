@@ -51,11 +51,6 @@ class FieldDisplayText:
         )
 
 
-def format_field_id(parent: str, param: str) -> str:
-    """Generate field ID: 'parent', 'param' -> 'parent_param'"""
-    return f"{parent}_{param}"
-
-
 def debug_param(param_name: str, value: Any, context: str = "") -> None:
     """Simple parameter debug logging"""
     context_str = f" [{context}]" if context else ""
@@ -71,6 +66,3 @@ def format_enum_display(enum_value: Enum) -> str:
     return enum_value.name.upper()
 
 
-def format_enum_placeholder(enum_value: Enum, prefix: str = "Pipeline default: ") -> str:
-    """Get enum placeholder: Enum.VALUE -> 'Pipeline default: VALUE'"""
-    return f"{prefix}{format_enum_display(enum_value)}"

@@ -179,46 +179,7 @@ def get_monitor(operation_name: str) -> PerformanceMonitor:
     return _monitors[operation_name]
 
 
-def report_all_monitors():
-    """Report statistics for all global monitors."""
-    if not _monitors:
-        perf_logger.debug("No performance monitors active")
-        return
-
-    perf_logger.debug("=" * 60)
-    perf_logger.debug("PERFORMANCE SUMMARY")
-    perf_logger.debug("=" * 60)
-
-    for monitor in _monitors.values():
-        monitor.report()
-
-    perf_logger.debug("=" * 60)
-
-
-def reset_all_monitors():
-    """Reset all global monitors."""
-    for monitor in _monitors.values():
-        monitor.reset()
-
-
 # Convenience function to enable/disable performance logging
 _enabled = True
 
 
-def enable_performance_logging():
-    """Enable performance logging."""
-    global _enabled
-    _enabled = True
-    perf_logger.setLevel(logging.DEBUG)
-
-
-def disable_performance_logging():
-    """Disable performance logging."""
-    global _enabled
-    _enabled = False
-    perf_logger.setLevel(logging.WARNING)
-
-
-def is_performance_logging_enabled() -> bool:
-    """Check if performance logging is enabled."""
-    return _enabled

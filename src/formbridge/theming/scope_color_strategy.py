@@ -161,21 +161,6 @@ class ManualColorStrategy(ScopeColorStrategy):
         self._colors: dict[str, tuple[int, int, int]] = {}
         self._fallback = MD5HashStrategy()
 
-    def set_color(self, scope_id: str, rgb: tuple[int, int, int]) -> None:
-        self._colors[scope_id] = rgb
-
-    def clear_color(self, scope_id: str) -> None:
-        self._colors.pop(scope_id, None)
-
-    def has_manual_color(self, scope_id: str) -> bool:
-        return scope_id in self._colors
-
-    def get_all_manual_colors(self) -> dict[str, tuple[int, int, int]]:
-        return dict(self._colors)
-
-    def load_manual_colors(self, colors: dict[str, tuple[int, int, int]]) -> None:
-        self._colors.update(colors)
-
     def generate_color(self, scope_id: str, step_index: int | None = None) -> tuple[int, int, int]:
         if scope_id in self._colors:
             return self._colors[scope_id]

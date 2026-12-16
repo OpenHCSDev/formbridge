@@ -43,25 +43,3 @@ class ParameterFormConfig:
     color_scheme: Any | None = None
     function_target: Any | None = None
 
-    def with_debug(
-        self, enabled: bool = True, target_params: set | None = None
-    ) -> "ParameterFormConfig":
-        """Return a copy with debug settings configured."""
-        import copy
-
-        config = copy.deepcopy(self)
-        config.enable_debug = enabled
-        if target_params is not None:
-            config.debug_target_params = target_params
-        return config
-
-    def with_global_config(
-        self, global_config_type: type, editing: bool = True
-    ) -> "ParameterFormConfig":
-        """Return a copy with global configuration settings."""
-        import copy
-
-        config = copy.deepcopy(self)
-        config.is_global_config_editing = editing
-        config.global_config_type = global_config_type
-        return config

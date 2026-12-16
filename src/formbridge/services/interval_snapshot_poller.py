@@ -106,10 +106,6 @@ class IntervalSnapshotPoller(Generic[TSnapshot]):
                 return None
             return self._policy.clone_snapshot(self._snapshot)
 
-    def is_poll_inflight(self) -> bool:
-        with self._lock:
-            return self._inflight
-
     def reset(self) -> None:
         """Drop current snapshot and invalidate any in-flight worker result."""
         with self._lock:

@@ -22,11 +22,9 @@ from formbridge.bridge.contracts import (
     UiActionProviderABC,
     UiBridgeGuardPolicy,
     UiBridgeSnapshotProviderABC,
-    UiCodeDocumentProviderABC,
     UiLiveOverviewContributorABC,
     UiLiveOverviewContributorIdentity,
     UiObjectStateScopeProviderABC,
-    UiStateSurfaceProviderABC,
     UiWindowProviderABC,
 )
 from formbridge.bridge.dto import (
@@ -44,7 +42,6 @@ from formbridge.bridge.dto import (
     UiBranchCatalog,
     UiBranchRef,
     UiBranchSwitchRequest,
-    UiBridgeConnectionSpec,
     UiBridgeOperationIdentity,
     UiBridgeOperationRef,
     UiBridgeOperationRoute,
@@ -103,7 +100,6 @@ from formbridge.bridge.service import (
     UiBridgeApplyDocumentOperation,
     UiBridgeCloseWindowOperation,
     UiBridgeFocusWindowOperation,
-    UiBridgeGatewayABC,
     UiBridgeGetDocumentOperation,
     UiBridgeGetOperationStatusOperation,
     UiBridgeGetStateSurfaceOperation,
@@ -805,12 +801,6 @@ class UiAgentBridgeService(UiBridgeOperationServer):
 
         self._dispatcher.close_dispatch()
 
-    def register_provider(self, provider: UiCodeDocumentProviderABC) -> None:
-        self._registry.register_code_document_provider(provider)
-
-    def register_state_provider(self, provider: UiStateSurfaceProviderABC) -> None:
-        self._registry.register_state_surface_provider(provider)
-
     def register_action_provider(self, provider: UiActionProviderABC) -> None:
         self._registry.register_action_provider(provider)
 
@@ -1295,12 +1285,3 @@ class UiAgentBridgeService(UiBridgeOperationServer):
         )
 
 
-class InProcessUiBridgeGateway(UiBridgeGatewayABC):
-    """Gateway adapter for tests or same-process MCP embedding."""
-
-    def __init__(self, bridge: UiAgentBridgeService) -> None:
-        self._bridge = bridge
-
-    def invoke(self, connection: UiBridgeConnectionSpec, operation, request):
-        del connection
-        return self._bridge.invoke(operation, request)

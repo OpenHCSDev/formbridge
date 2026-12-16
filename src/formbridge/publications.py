@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from dataclasses import InitVar, dataclass, field
 from functools import cached_property
-from typing import ClassVar
 from weakref import WeakMethod, WeakSet, ref
 
 from collections.abc import Callable
@@ -152,17 +151,6 @@ class PublicationReceiver:
             event for _name, classes in declarations
             for event in classes if issubclass(event, base_type)
         ))
-
-    def subscribe_to(
-        self,
-        stream: PublicationStream,
-        event_type: type,
-        listener: Callable,
-        **kwargs: object,
-    ) -> Subscription:
-        subscription = stream.subscribe(event_type, listener, **kwargs)
-        self._subscriptions.add(subscription)
-        return subscription
 
     def observe(self, stream: PublicationStream, base_type: type, listener: Callable) -> None:
         """Subscribe to every handled event type on this stream."""
