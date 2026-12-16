@@ -317,15 +317,6 @@ class SemanticFields(UiObjectStateFieldFilter):
         )
 
 
-@dataclass(frozen=True, slots=True)
-class UiObjectStateFieldListOptions:
-    include_fields: bool = False
-    field_limit: int = 200
-    field_offset: int = 0
-    include_field_values: bool = False
-    include_field_descriptions: bool = False
-    field_paths: tuple[str, ...] = ()
-    field_filter: type[UiObjectStateFieldFilter] = AllFields
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -518,21 +509,17 @@ class UiBridgeDescriptorSummary(
     pid: int
 
 
-@dataclass(frozen=True, slots=True)
-class UiBridgeCatalog:
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiBridgeCatalog(AgentResultEnvelope):
     bridges: tuple[UiBridgeDescriptorSummary, ...] = ()
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class UiBridgeStatus(
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiBridgeStatus(AgentResultEnvelope, 
     EndpointConnectionFields,
     UiBridgeInstanceIdentity,
     UiBridgeDescriptorFileRef,
 ):
-    schema_version: str
     reachable: bool
     service: str = field(default_factory=lambda: UiBridgeApplication.current().service_name)
     auth_required: bool = True
@@ -541,8 +528,6 @@ class UiBridgeStatus(
     bridge_features: tuple[str, ...] = ()
     descriptor_status: str | None = None
     descriptors: tuple[UiBridgeDescriptorSummary, ...] = ()
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -586,12 +571,9 @@ class UiCodeDocumentSummary(UiWidgetIdentity):
         return self.identity.document_id
 
 
-@dataclass(frozen=True, slots=True)
-class UiCodeDocumentCatalog:
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiCodeDocumentCatalog(AgentResultEnvelope):
     documents: tuple[UiCodeDocumentSummary, ...]
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -609,12 +591,9 @@ class UiStateSurfaceSummary(UiWidgetIdentity):
         return self.identity.surface_id
 
 
-@dataclass(frozen=True, slots=True)
-class UiStateSurfaceCatalog:
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiStateSurfaceCatalog(AgentResultEnvelope):
     surfaces: tuple[UiStateSurfaceSummary, ...]
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -712,20 +691,17 @@ class UiStateSurfaceRequest(
         }
 
 
-@dataclass(frozen=True, slots=True)
-class UiCodeDocument(
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiCodeDocument(AgentResultEnvelope, 
     UiCodeDocumentCurrentRevision,
     UiCurrentSnapshotState,
     SelectedScopeIdsCarrier,
 ):
-    schema_version: str
     summary: UiCodeDocumentSummary
     source: str
     mime_type: str
     size_bytes: int
     sha256: str
-    warnings: tuple[AgentWarning, ...] = ()
-    errors: tuple[AgentError, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -985,12 +961,9 @@ class UiActionSummary(SelectionModeCarrier):
         return " ".join(parts)
 
 
-@dataclass(frozen=True, slots=True)
-class UiActionCatalog(UiCatalogPageCarrier):
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiActionCatalog(AgentResultEnvelope, UiCatalogPageCarrier):
     actions: tuple[UiActionSummary, ...]
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1047,9 +1020,8 @@ class UiActionInvokeRequest(
         }
 
 
-@dataclass(frozen=True, slots=True)
-class UiActionInvokeResult:
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiActionInvokeResult(AgentResultEnvelope):
     identity: UiActionIdentity
     status: type[UiActionInvocationStatus]
     receipt: UiMutationReceipt
@@ -1066,8 +1038,6 @@ class UiActionInvokeResult:
             ),
         },
     )
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1912,7 +1882,7 @@ class UiObjectStateScopeListRequest(
     def from_visibility_options(
         cls,
         visibility: UiObjectStateScopeVisibility,
-        field_options: UiObjectStateFieldListOptions,
+        field_options: UiObjectStateScopeListRequest,
         *,
         scope_ids: tuple[str, ...] = (),
     ) -> UiObjectStateScopeListRequest:
@@ -1944,7 +1914,7 @@ class UiObjectStateScopeListRequest(
             UiObjectStateScopeVisibility(
                 include_system_scopes=include_system_scopes,
             ),
-            UiObjectStateFieldListOptions(
+            UiObjectStateScopeListRequest(
                 include_fields=include_fields,
                 include_field_values=include_field_values,
                 field_limit=field_limit,
@@ -2122,7 +2092,7 @@ class UiObjectStateFieldListQuery(AgentCliRequest):
             UiObjectStateScopeVisibility(
                 include_system_scopes=self.include_system_scopes,
             ),
-            UiObjectStateFieldListOptions(
+            UiObjectStateScopeListRequest(
                 include_fields=True,
                 include_field_values=self.include_field_values,
                 field_limit=self.source_field_limit,
@@ -2181,13 +2151,10 @@ class UiCodeDocumentValidationRequest(
         }
 
 
-@dataclass(frozen=True, slots=True)
-class UiCodeDocumentValidationResult(UiCodeDocumentIdentity):
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiCodeDocumentValidationResult(AgentResultEnvelope, UiCodeDocumentIdentity):
     valid: bool
     normalized_scope_ids: tuple[str, ...] = ()
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -2257,9 +2224,8 @@ class UiCodeDocumentApplyRequest(
         }
 
 
-@dataclass(frozen=True, slots=True)
-class UiCodeDocumentApplyResult(UiCodeDocumentIdentity):
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiCodeDocumentApplyResult(AgentResultEnvelope, UiCodeDocumentIdentity):
     applied: bool
     base_revision_token: str
     receipt: UiMutationReceipt
@@ -2271,20 +2237,15 @@ class UiCodeDocumentApplyResult(UiCodeDocumentIdentity):
     undo_snapshot: UiSnapshotRef | None = None
     pre_apply_snapshot: UiSnapshotRef | None = None
     post_apply_snapshot: UiSnapshotRef | None = None
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class UiSnapshotCatalog(UiTimeTravelRuntimeState):
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiSnapshotCatalog(AgentResultEnvelope, UiTimeTravelRuntimeState):
     current_branch: str
     current_snapshot_index: int
     object_state_token: int
     snapshots: tuple[UiSnapshotRef, ...]
     branches: tuple[UiBranchRef, ...]
-    warnings: tuple[AgentWarning, ...] = ()
-    errors: tuple[AgentError, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -2355,25 +2316,19 @@ class UiTimeTravelHeadRequest(UiBridgeConfirmationPolicy):
         )
 
 
-@dataclass(frozen=True, slots=True)
-class UiSnapshotRestoreResult(UiCurrentSnapshotState):
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiSnapshotRestoreResult(AgentResultEnvelope, UiCurrentSnapshotState):
     restored: bool
     target_snapshot: UiSnapshotRef | None
     catalog: UiSnapshotCatalog | None = None
     operation_id: str | None = None
     receipt: UiMutationReceipt | None = None
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class UiBranchCatalog:
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiBranchCatalog(AgentResultEnvelope):
     current_branch: str
     branches: tuple[UiBranchRef, ...]
-    errors: tuple[AgentError, ...] = ()
-    warnings: tuple[AgentWarning, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

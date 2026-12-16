@@ -26,18 +26,16 @@ class FieldExtraction(ABC, Generic[T]):
         """Extract the value for one parameter from the source."""
 
 
-class ProjectedExtraction(FieldExtraction[tuple[str, object]]):
-    """Project each parameter into a (key, value) pair for a result mapping."""
+
+
+class InitialValuesExtraction(FieldExtraction[tuple[str, object]]):
+    """A projected extraction that also applies initial-values overrides."""
 
     def __init__(self, project: Callable[[str, object, str], tuple[str, object]]) -> None:
         self.project = project
 
     def extract(self, source: object, name: str, info: object, field_id: str) -> tuple[str, object]:
         return self.project(name, info, field_id)
-
-
-class InitialValuesExtraction(ProjectedExtraction):
-    """A projected extraction that also applies initial-values overrides."""
 
 
 class ComputedExtraction(FieldExtraction[object]):

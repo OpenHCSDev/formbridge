@@ -448,12 +448,6 @@ class UiObjectStateSnapshotProvider(UiBridgeSnapshotProviderABC):
     ) -> None:
         self._before_restore = before_restore
 
-    def list_snapshots(
-        self,
-        request: UiSnapshotListRequest,
-    ) -> UiSnapshotCatalog:
-        return self.catalog(request)
-
     def catalog(
         self,
         visibility_request: UiObjectStateScopeVisibility | None = None,
@@ -1155,7 +1149,7 @@ class UiAgentBridgeService(UiBridgeOperationServer):
 
     @serves(UiBridgeListSnapshotsOperation)
     def list_snapshots(self, request: UiSnapshotListRequest) -> UiSnapshotCatalog:
-        return self._dispatcher.call(lambda: self._snapshot_provider.list_snapshots(request))
+        return self._dispatcher.call(lambda: self._snapshot_provider.catalog(request))
 
     @serves(UiBridgeRestoreSnapshotOperation)
     def restore_snapshot(
