@@ -27,20 +27,31 @@ UI_BRIDGE_CONTROL_TIMEOUT_MAX_MS = DEFAULT_UI_BRIDGE_TIMEOUT_MS
 UI_BRIDGE_CONTROL_TIMEOUT_MIN_MS = 1
 
 
-class UiBridgeControlClient:
-    """Small JSON/ZMQ client for the UI bridge control socket."""
+class ZMQUiBridgeGateway(UiBridgeGatewayABC):
+    """Gateway that connects agent services to a running UI bridge over ZMQ."""
 
-    def request(
+    def invoke(
+        self,
+        connection: UiBridgeConnectionSpec,
+        operation: type[UiBridgeOperation],
+        request,
+    ):
+        return dataclass_from_mapping(
+            operation.result_type,
+            self._request(connection, operation, request),
+        )
+
+    def _request(
         self,
         connection: UiBridgeConnectionSpec,
         operation: type[UiBridgeOperation],
         request=None,
     ) -> JsonObject:
-        if connection.port is None:
+        if not connection.port:
             raise UiBridgeGatewayUnavailableError
         operation.validate_request(request)
 
-        request = UiBridgeRequestEnvelope(
+        envelope = UiBridgeRequestEnvelope(
             schema_version=SCHEMA_VERSION,
             bridge_protocol_version=UiBridgeApplication.current().protocol_version,
             application=UiBridgeApplication.current().endpoint_application,
@@ -49,12 +60,12 @@ class UiBridgeControlClient:
             auth_token=connection.auth_token,
             payload=self._payload_object(request),
         )
-        response_payload = self._send(connection, to_jsonable(request))
+        response_payload = self._send(connection, self._payload_object(envelope))
         response = dataclass_from_mapping(
             UiBridgeResponseEnvelope,
             response_payload,
         )
-        self._validate_response(request, response)
+        self._validate_response(envelope, response)
         if not response.ok:
             raise UiBridgeGatewayResponseError(response.errors)
         return response.payload
@@ -68,7 +79,10 @@ class UiBridgeControlClient:
 
         context = zmq.Context.instance()
         socket = context.socket(zmq.REQ)
-        timeout_ms = self._socket_timeout_ms(connection)
+        timeout_ms = min(
+            max(connection.timeout_ms, UI_BRIDGE_CONTROL_TIMEOUT_MIN_MS),
+            UI_BRIDGE_CONTROL_TIMEOUT_MAX_MS,
+        )
         request_operation = self._request_operation(request_payload)
         socket.setsockopt(zmq.LINGER, 0)
         socket.setsockopt(zmq.RCVTIMEO, timeout_ms)
@@ -89,13 +103,6 @@ class UiBridgeControlClient:
                 f"UI bridge response must be a JSON object, got {type(response).__name__}"
             )
         return dict(response)
-
-    @staticmethod
-    def _socket_timeout_ms(connection: UiBridgeConnectionSpec) -> int:
-        return min(
-            max(connection.timeout_ms, UI_BRIDGE_CONTROL_TIMEOUT_MIN_MS),
-            UI_BRIDGE_CONTROL_TIMEOUT_MAX_MS,
-        )
 
     @staticmethod
     def _request_operation(request_payload: JsonObject) -> str:
@@ -133,23 +140,3 @@ class UiBridgeControlClient:
         application.endpoint_application.compatibility_with(response.application).require_match()
         if response.request_id != request.request_id:
             raise ValueError("UI bridge response request_id does not match request.")
-
-
-class ZMQUiBridgeGateway(UiBridgeGatewayABC):
-    """Gateway that connects agent services to a running UI bridge."""
-
-    def __init__(self, client: UiBridgeControlClient | None = None) -> None:
-        if client is None:
-            client = UiBridgeControlClient()
-        self._client = client
-
-    def invoke(
-        self,
-        connection: UiBridgeConnectionSpec,
-        operation: type[UiBridgeOperation],
-        request,
-    ):
-        return dataclass_from_mapping(
-            operation.result_type,
-            self._client.request(connection, operation, request),
-        )

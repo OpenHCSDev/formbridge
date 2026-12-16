@@ -334,121 +334,6 @@ class ObjectStateFieldSemanticProjection(FieldInspection):
         return import_path
 
 
-class ObjectStateScopeProjectionService:
-    """Project ObjectState registry entries into bounded agent DTOs."""
-
-    def catalog(
-        self,
-        request: UiObjectStateScopeListRequest,
-    ) -> UiObjectStateScopeCatalog:
-        visibility = ObjectStateScopeVisibility(request)
-        scopes = tuple(
-            self.summary(state, request)
-            for state in ObjectStateRegistry.get_all()
-            if visibility.includes_scope_id(state.scope_id)
-        )
-        return UiObjectStateScopeCatalog(
-            schema_version=SCHEMA_VERSION,
-            object_state_token=ObjectStateRegistry.get_token(),
-            current_branch=ObjectStateRegistry.get_current_branch(),
-            current_snapshot_index=ObjectStateRegistry.get_current_snapshot_index(),
-            active=ObjectStateRegistry.is_time_traveling(),
-            scopes=scopes,
-        )
-
-    def summary(
-        self,
-        state: ObjectState,
-        request: UiObjectStateScopeListRequest,
-    ) -> UiObjectStateScopeSummary:
-        fields, field_page = self._field_page(state, request)
-        return UiObjectStateScopeSummary(
-            schema_version=SCHEMA_VERSION,
-            identity=UiObjectStateScopeIdentity(
-                object_state_scope_id=agent_object_state_scope_id(state.scope_id) or state.scope_id,
-            ),
-            object_type=type(state.object_instance).__name__,
-            parameter_count=len(state.parameters),
-            dirty_field_count=len(state.dirty_fields),
-            signature_diff_field_count=len(state.signature_diff_fields),
-            has_unsaved_changes=bool(state.dirty_fields),
-            has_default_overrides=bool(state.signature_diff_fields),
-            last_changed_field=state.last_changed_field,
-            fields=fields,
-            field_page=field_page,
-        )
-
-    def _field_page(
-        self,
-        state: ObjectState,
-        request: UiObjectStateScopeListRequest,
-    ) -> tuple[tuple[UiObjectStateFieldSummary, ...], UiCatalogPageMetadata | None]:
-        if not request.include_fields:
-            return (), None
-
-        if request.field_paths:
-            all_field_paths = tuple(
-                field_path for field_path in request.field_paths if field_path in state.parameters
-            )
-        else:
-            all_field_paths = tuple(sorted(state.parameters.keys()))
-        if request.field_filter is not AllFields:
-            all_field_paths = tuple(
-                field_path
-                for field_path in all_field_paths
-                if request.field_filter.matches(
-                    self._field_summary(
-                        state,
-                        field_path,
-                        include_values=False,
-                        include_description=False,
-                    ),
-                )
-            )
-        offset = max(0, request.field_offset)
-        limit = min(max(0, request.field_limit), OBJECT_STATE_FIELD_PAGE_LIMIT_MAX)
-        selected_paths = all_field_paths[offset : offset + limit]
-        next_offset = offset + len(selected_paths)
-        truncated = next_offset < len(all_field_paths)
-        next_page_offset = None
-        if truncated:
-            next_page_offset = next_offset
-        page = UiCatalogPageMetadata(
-            limit=limit,
-            offset=offset,
-            returned_count=len(selected_paths),
-            total_count=len(all_field_paths),
-            truncated=truncated,
-            next_offset=next_page_offset,
-        )
-        fields = tuple(
-            self._field_summary(
-                state,
-                field_path,
-                include_values=request.include_field_values,
-                include_description=request.include_field_descriptions,
-            )
-            for field_path in selected_paths
-        )
-        return fields, page
-
-    def _field_summary(
-        self,
-        state: ObjectState,
-        field_path: str,
-        *,
-        include_values: bool,
-        include_description: bool,
-    ) -> UiObjectStateFieldSummary:
-        return ObjectStateFieldSemanticProjection.of(
-            state,
-            field_path,
-        ).to_field_summary(
-            include_values=include_values,
-            include_description=include_description,
-        )
-
-
 def object_state_for_agent_scope_id(scope_id: str) -> ObjectState | None:
     """The ObjectState an agent-facing scope or window id names."""
     for candidate_scope_id in UiStableWindowIdentityDeclaration.manager_scopes_for_window_id(
@@ -576,14 +461,93 @@ class ObjectStateScopeProvider(UiObjectStateScopeProviderABC):
         title="ObjectState scopes",
     )
 
-    def __init__(self) -> None:
-        self._projection = ObjectStateScopeProjectionService()
-
     def catalog(
         self,
         request: UiObjectStateScopeListRequest,
     ) -> UiObjectStateScopeCatalog:
-        return self._projection.catalog(request)
+        visibility = ObjectStateScopeVisibility(request)
+        scopes = tuple(
+            self._scope_summary(state, request)
+            for state in ObjectStateRegistry.get_all()
+            if visibility.includes_scope_id(state.scope_id)
+        )
+        return UiObjectStateScopeCatalog(
+            schema_version=SCHEMA_VERSION,
+            object_state_token=ObjectStateRegistry.get_token(),
+            current_branch=ObjectStateRegistry.get_current_branch(),
+            current_snapshot_index=ObjectStateRegistry.get_current_snapshot_index(),
+            active=ObjectStateRegistry.is_time_traveling(),
+            scopes=scopes,
+        )
+
+    def _scope_summary(
+        self,
+        state: ObjectState,
+        request: UiObjectStateScopeListRequest,
+    ) -> UiObjectStateScopeSummary:
+        fields, field_page = self._field_page(state, request)
+        return UiObjectStateScopeSummary(
+            schema_version=SCHEMA_VERSION,
+            identity=UiObjectStateScopeIdentity(
+                object_state_scope_id=agent_object_state_scope_id(state.scope_id) or state.scope_id,
+            ),
+            object_type=type(state.object_instance).__name__,
+            parameter_count=len(state.parameters),
+            dirty_field_count=len(state.dirty_fields),
+            signature_diff_field_count=len(state.signature_diff_fields),
+            has_unsaved_changes=bool(state.dirty_fields),
+            has_default_overrides=bool(state.signature_diff_fields),
+            last_changed_field=state.last_changed_field,
+            fields=fields,
+            field_page=field_page,
+        )
+
+    def _field_page(
+        self,
+        state: ObjectState,
+        request: UiObjectStateScopeListRequest,
+    ) -> tuple[tuple[UiObjectStateFieldSummary, ...], UiCatalogPageMetadata | None]:
+        if not request.include_fields:
+            return (), None
+
+        if request.field_paths:
+            all_field_paths = tuple(
+                field_path for field_path in request.field_paths if field_path in state.parameters
+            )
+        else:
+            all_field_paths = tuple(sorted(state.parameters.keys()))
+        if request.field_filter is not AllFields:
+            all_field_paths = tuple(
+                field_path
+                for field_path in all_field_paths
+                if request.field_filter.matches(
+                    ObjectStateFieldSemanticProjection.of(state, field_path).to_field_summary(
+                        include_values=False,
+                        include_description=False,
+                    ),
+                )
+            )
+        offset = max(0, request.field_offset)
+        limit = min(max(0, request.field_limit), OBJECT_STATE_FIELD_PAGE_LIMIT_MAX)
+        selected_paths = all_field_paths[offset : offset + limit]
+        next_offset = offset + len(selected_paths)
+        truncated = next_offset < len(all_field_paths)
+        page = UiCatalogPageMetadata(
+            limit=limit,
+            offset=offset,
+            returned_count=len(selected_paths),
+            total_count=len(all_field_paths),
+            truncated=truncated,
+            next_offset=next_offset if truncated else None,
+        )
+        fields = tuple(
+            ObjectStateFieldSemanticProjection.of(state, field_path).to_field_summary(
+                include_values=request.include_field_values,
+                include_description=request.include_field_descriptions,
+            )
+            for field_path in selected_paths
+        )
+        return fields, page
 
 
 class WindowCodeDocumentDriverBackedProvider(SnapshotBackedUiCodeDocumentProviderABC):

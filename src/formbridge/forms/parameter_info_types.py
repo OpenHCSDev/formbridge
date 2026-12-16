@@ -17,57 +17,42 @@ from formbridge.forms.parameter_value_contracts import ParameterValue
 InlineDataclassWidgetFactory = Callable
 
 
-class _InlineDataclassWidgetCatalog:
-    """Factories for structural inline editors, not a second kind registry."""
-
-    _factories: dict[type, InlineDataclassWidgetFactory] = {}
-
-    @classmethod
-    def register(cls, dataclass_type: type, widget_factory: InlineDataclassWidgetFactory) -> None:
-        if not is_dataclass(dataclass_type):
-            raise TypeError(
-                "Inline dataclass widgets can only be registered for dataclass types; "
-                f"got {dataclass_type!r}."
-            )
-        registered = cls._factories.get(dataclass_type)
-        if registered is not None and registered is not widget_factory:
-            raise ValueError(
-                f"{dataclass_type.__qualname__} already has an inline widget factory "
-                f"({registered!r}); it cannot also use {widget_factory!r}."
-            )
-        cls._factories[dataclass_type] = widget_factory
-
-    @classmethod
-    def factory_for(cls, dataclass_type: type) -> InlineDataclassWidgetFactory | None:
-        for candidate_type in cls._candidate_types(dataclass_type):
-            factory = cls._factories.get(candidate_type)
-            if factory is not None:
-                return factory
-        return None
-
-    @classmethod
-    def has_factory_for(cls, dataclass_type: type) -> bool:
-        return cls.factory_for(dataclass_type) is not None
-
-    @classmethod
-    def _candidate_types(cls, dataclass_type: type) -> tuple[type, ...]:
-        base_type = get_base_type_for_lazy(dataclass_type)
-        root_types = ((dataclass_type,) if base_type is None or base_type is dataclass_type
-                      else (dataclass_type, base_type))
-        candidates: list[type] = []
-        seen: set[type] = set()
-        for root_type in root_types:
-            for candidate_type in root_type.__mro__:
-                if candidate_type is object or candidate_type in seen:
-                    continue
-                candidates.append(candidate_type)
-                seen.add(candidate_type)
-        return tuple(candidates)
+_INLINE_DATACLASS_WIDGET_FACTORIES: dict[type, InlineDataclassWidgetFactory] = {}
 
 
 def register_inline_dataclass_widget(dataclass_type: type, widget_factory: InlineDataclassWidgetFactory) -> None:
     """Register the structural editor capability for a dataclass."""
-    _InlineDataclassWidgetCatalog.register(dataclass_type, widget_factory)
+    if not is_dataclass(dataclass_type):
+        raise TypeError(
+            "Inline dataclass widgets can only be registered for dataclass types; "
+            f"got {dataclass_type!r}."
+        )
+    registered = _INLINE_DATACLASS_WIDGET_FACTORIES.get(dataclass_type)
+    if registered is not None and registered is not widget_factory:
+        raise ValueError(
+            f"{dataclass_type.__qualname__} already has an inline widget factory "
+            f"({registered!r}); it cannot also use {widget_factory!r}."
+        )
+    _INLINE_DATACLASS_WIDGET_FACTORIES[dataclass_type] = widget_factory
+
+
+def _inline_dataclass_widget_factory(dataclass_type) -> InlineDataclassWidgetFactory | None:
+    base_type = get_base_type_for_lazy(dataclass_type)
+    root_types = (
+        (dataclass_type,)
+        if base_type is None or base_type is dataclass_type
+        else (dataclass_type, base_type)
+    )
+    seen: set[type] = set()
+    for root_type in root_types:
+        for candidate_type in root_type.__mro__:
+            if candidate_type is object or candidate_type in seen:
+                continue
+            seen.add(candidate_type)
+            factory = _INLINE_DATACLASS_WIDGET_FACTORIES.get(candidate_type)
+            if factory is not None:
+                return factory
+    return None
 
 
 class ParameterInfoMeta(ABCMeta):
@@ -137,7 +122,7 @@ class MemberFamilyInfo(DirectDataclassInfo):
 
     @staticmethod
     def matches(param_type: type) -> bool:
-        if is_dataclass(param_type) and _InlineDataclassWidgetCatalog.has_factory_for(param_type):
+        if is_dataclass(param_type) and _inline_dataclass_widget_factory(param_type) is not None:
             return False
         return MemberFamily.declared_by(param_type) is not None
 
@@ -185,14 +170,14 @@ class InlineDataclassWidgetInfo(DirectDataclassInfo):
 
     @staticmethod
     def matches(param_type: type) -> bool:
-        return is_dataclass(param_type) and _InlineDataclassWidgetCatalog.has_factory_for(param_type)
+        return is_dataclass(param_type) and _inline_dataclass_widget_factory(param_type) is not None
 
     def nested_form(self, service, analysis):
         # This frontend uses the structural value widget, not a nested manager.
         return None
 
     def widget_factory(self) -> InlineDataclassWidgetFactory:
-        factory = _InlineDataclassWidgetCatalog.factory_for(resolve_annotated(self.type))
+        factory = _inline_dataclass_widget_factory(resolve_annotated(self.type))
         if factory is None:
             raise ValueError(f"No inline dataclass widget registered for {self.type!r}")
         return factory
