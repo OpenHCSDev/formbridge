@@ -188,51 +188,21 @@ class EditableFunctionPatternCallable:
         return type(value)
 
 
-@dataclass(frozen=True, slots=True)
-class FunctionPatternParameterExclusions:
+def _function_pattern_parameter_exclusions(func: FunctionAuthority) -> list[str] | None:
     """Editable-parameter exclusions for function-pattern ObjectStates."""
-
-    names: tuple[str, ...]
-
-    @classmethod
-    def from_callable(
-        cls,
-        func: FunctionAuthority,
-    ) -> FunctionPatternParameterExclusions:
-        ordered_names = cls._ordered_names(
-            cls._first_positional_parameter_name(func),
-            tuple(parameter_exclusions(func)),
-        )
-        return cls(names=ordered_names)
-
-    @staticmethod
-    def _first_positional_parameter_name(func: FunctionAuthority) -> str | None:
-        try:
-            signature = inspect.signature(func)
-        except (TypeError, ValueError):
-            return None
-
+    names: list[str] = []
+    try:
+        signature = inspect.signature(func)
+    except (TypeError, ValueError):
+        signature = None
+    if signature is not None:
         for param_name in signature.parameters:
-            if param_name in ("self", "cls"):
-                continue
-            return param_name
-        return None
-
-    @staticmethod
-    def _ordered_names(
-        positional_name: str | None,
-        declared_names: tuple[str, ...],
-    ) -> tuple[str, ...]:
-        names: list[str] = []
-        if positional_name is not None:
-            names.append(positional_name)
-        names.extend(declared_names)
-        return tuple(dict.fromkeys(names))
-
-    def as_list(self) -> list[str] | None:
-        if not self.names:
-            return None
-        return list(self.names)
+            if param_name not in ("self", "cls"):
+                names.append(param_name)
+                break
+    names.extend(parameter_exclusions(func))
+    ordered = list(dict.fromkeys(names))
+    return ordered or None
 
 
 @dataclass(frozen=True, slots=True)
@@ -906,7 +876,7 @@ class FunctionPatternCodeDocumentService:
     @staticmethod
     def reserved_parameter_names(func: FunctionAuthority) -> list[str] | None:
         """Return reserved positional input parameter names for a callable."""
-        return FunctionPatternParameterExclusions.from_callable(func).as_list()
+        return _function_pattern_parameter_exclusions(func)
 
     @classmethod
     def reconstruct_kwargs_from_state(cls, state: ObjectState) -> FunctionKwargs:

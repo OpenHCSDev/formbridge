@@ -81,25 +81,13 @@ class FormattingConfig:
         return text
 
 
-@dataclass(frozen=True, slots=True)
-class _PreviewField:
-    """One rendered field in a preview group."""
-
-    field_path: str
-    label: str
-
-
 @dataclass(slots=True)
 class _PreviewGroup:
     """Fields sharing one authoritative ObjectState container path."""
 
     container_path: DottedFieldPath
     owner: ParameterOwner
-    fields: list[_PreviewField] = field(default_factory=list)
-
-    def add(self, field_path: str, label: str) -> None:
-        """Append one field to this render-cycle projection."""
-        self.fields.append(_PreviewField(field_path=field_path, label=label))
+    fields: list[tuple[str, str]] = field(default_factory=list)
 
     def heading(self, config: FormattingConfig) -> tuple[str, str | None]:
         """Derive the heading from the ObjectState container path and owner."""
@@ -113,76 +101,6 @@ class _PreviewGroup:
             config.container_abbr_func(self.owner),
             self.container_path.value,
         )
-
-
-class _PreviewSegmentBuilder:
-    """Group formatted fields without copying their declaration metadata."""
-
-    def __init__(self, formatting_config: FormattingConfig) -> None:
-        self.config = formatting_config
-        self._groups: dict[DottedFieldPath, _PreviewGroup] = {}
-
-    def add_field(
-        self,
-        field_path: str,
-        label: str,
-        container_path: DottedFieldPath,
-        container_owner: ParameterOwner,
-    ) -> None:
-        """Add a formatted field to its declaration-owned presentation group."""
-        group = self._groups.get(container_path)
-        if group is None:
-            group = _PreviewGroup(
-                container_path=container_path,
-                owner=container_owner,
-            )
-            self._groups[container_path] = group
-        elif group.owner is not container_owner:
-            raise TypeError(
-                f"Preview container {container_path.value!r} has inconsistent declarations"
-            )
-        group.add(field_path, label)
-
-    def build(self) -> list[PreviewSegment]:
-        """Render groups in the order their first field was added."""
-        segments: list[PreviewSegment] = []
-        for index, group in enumerate(self._groups.values()):
-            segments.extend(self._render_group(group, is_first_group=index == 0))
-        return segments
-
-    def _render_group(
-        self,
-        group: _PreviewGroup,
-        *,
-        is_first_group: bool,
-    ) -> list[PreviewSegment]:
-        segments: list[PreviewSegment] = []
-        if self.config.show_group_labels:
-            abbreviation, abbreviation_path = group.heading(self.config)
-            if is_first_group:
-                group_separator = ""
-            else:
-                group_separator = self.config.group_separator
-            segments.extend(
-                (
-                    (abbreviation, abbreviation_path, group_separator),
-                    ("{", None, ""),
-                )
-            )
-
-        for index, preview_field in enumerate(group.fields):
-            if index == 0:
-                if self.config.show_group_labels:
-                    separator = ""
-                else:
-                    separator = None
-            else:
-                separator = self.config.field_separator
-            segments.append((preview_field.label, preview_field.field_path, separator))
-
-        if self.config.show_group_labels:
-            segments.append(("}", None, self.config.closing_brace_separator))
-        return segments
 
 
 class ObjectStatePreviewFormattingService:
@@ -202,7 +120,7 @@ class ObjectStatePreviewFormattingService:
         if state is None:
             return []
 
-        builder = _PreviewSegmentBuilder(self.config)
+        groups: dict[DottedFieldPath, _PreviewGroup] = {}
         for field_path in field_paths:
             value = state.get_resolved_value(field_path)
             if value is None:
@@ -225,13 +143,49 @@ class ObjectStatePreviewFormattingService:
                 continue
 
             container_path = DottedFieldPath(field_path).parent
-            builder.add_field(
-                field_path,
-                label,
-                container_path,
-                self._field_owner_for_path(state, container_path.value),
+            container_owner = self._field_owner_for_path(state, container_path.value)
+            group = groups.get(container_path)
+            if group is None:
+                group = _PreviewGroup(container_path=container_path, owner=container_owner)
+                groups[container_path] = group
+            elif group.owner is not container_owner:
+                raise TypeError(
+                    f"Preview container {container_path.value!r} has inconsistent declarations"
+                )
+            group.fields.append((field_path, label))
+
+        segments: list[PreviewSegment] = []
+        for index, group in enumerate(groups.values()):
+            segments.extend(self._render_group(group, is_first_group=index == 0))
+        return segments
+
+    def _render_group(
+        self,
+        group: _PreviewGroup,
+        *,
+        is_first_group: bool,
+    ) -> list[PreviewSegment]:
+        segments: list[PreviewSegment] = []
+        if self.config.show_group_labels:
+            abbreviation, abbreviation_path = group.heading(self.config)
+            group_separator = "" if is_first_group else self.config.group_separator
+            segments.extend(
+                (
+                    (abbreviation, abbreviation_path, group_separator),
+                    ("{", None, ""),
+                )
             )
-        return builder.build()
+
+        for index, (field_path, label) in enumerate(group.fields):
+            if index == 0:
+                separator = "" if self.config.show_group_labels else None
+            else:
+                separator = self.config.field_separator
+            segments.append((label, field_path, separator))
+
+        if self.config.show_group_labels:
+            segments.append(("}", None, self.config.closing_brace_separator))
+        return segments
 
     @staticmethod
     def _field_owner_for_path(
