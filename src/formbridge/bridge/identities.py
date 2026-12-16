@@ -106,8 +106,8 @@ class UiStableWidgetIdentityDeclaration(
     """Stable public window whose content is also a registered UI widget."""
 
 
-class UiOwnedByWidgetIdentityDeclaration(UiBridgeIdentityDeclaration):
-    """Identity declaration for a UI bridge object owned by one widget."""
+class UiCodeDocumentIdentityDeclaration(UiBridgeIdentityDeclaration):
+    """Registered code document identity declaration owned by one widget."""
 
     widget_identity: ClassVar[type[UiWidgetIdentityDeclaration] | None] = None
 
@@ -116,10 +116,6 @@ class UiOwnedByWidgetIdentityDeclaration(UiBridgeIdentityDeclaration):
         if cls.widget_identity is None:
             raise ValueError(f"{cls.__name__} does not declare a widget identity.")
         return cls.widget_identity.require_value()
-
-
-class UiCodeDocumentIdentityDeclaration(UiOwnedByWidgetIdentityDeclaration):
-    """Registered code document identity declaration."""
 
 
 class UiStateSurfaceIdentityDeclarationBase(UiBridgeIdentityDeclaration):

@@ -6,19 +6,23 @@ import json
 import os
 import stat
 import time
+import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from os import environ
 from pathlib import Path
 from typing import ClassVar
 
 from metaclass_registry import AutoRegisterMeta
+from objectstate import DottedFieldPath
 from python_introspect import (
     JsonObject,
+    JsonValue,
     dataclass_from_mapping,
     overlay_dataclass_from_environment,
     project_dataclass,
+    to_jsonable,
 )
 from zmqruntime.config import (
     TransportMode,
@@ -32,6 +36,7 @@ from formbridge.bridge.dto import (
     ActionUnavailable,
     OperationRunning,
     OperationUnavailable,
+    SemanticFields,
     UiActionCatalog,
     UiActionIdentity,
     UiActionInvokeRequest,
@@ -50,6 +55,8 @@ from formbridge.bridge.dto import (
     UiBridgeOperationStatus,
     UiBridgeOperationStatusRequest,
     UiBridgeOperationWaitRequest,
+    UiBridgeRequestEnvelope,
+    UiBridgeResponseEnvelope,
     UiBridgeStatus,
     UiCodeDocument,
     UiCodeDocumentApplyRequest,
@@ -66,6 +73,9 @@ from formbridge.bridge.dto import (
     UiObjectStateFieldListResult,
     UiObjectStateFieldMutationRequest,
     UiObjectStateFieldMutationResult,
+    UiObjectStateFieldProjection,
+    UiObjectStateFieldScopeProjection,
+    UiObjectStateFieldSummary,
     UiObjectStateScopeCatalog,
     UiObjectStateScopeListRequest,
     UiSnapshotCatalog,
@@ -92,13 +102,14 @@ from formbridge.bridge.dto import (
     UiWindowSnapshotRequest,
     UiWindowSnapshotResult,
 )
-from formbridge.bridge.field_projection import project_object_state_fields
 from formbridge.contracts import SCHEMA_VERSION, AgentError
 from formbridge.runtime_platform import AgentRuntimePlatform
 from formbridge.selection import AllItems, SelectedItems
 
 DEFAULT_UI_BRIDGE_CONNECTION_SPEC = UiBridgeConnectionSpec()
 DEFAULT_UI_BRIDGE_TIMEOUT_MS = DEFAULT_UI_BRIDGE_CONNECTION_SPEC.timeout_ms
+UI_BRIDGE_CONTROL_TIMEOUT_MAX_MS = DEFAULT_UI_BRIDGE_TIMEOUT_MS
+UI_BRIDGE_CONTROL_TIMEOUT_MIN_MS = 1
 UNAVAILABLE_UI_CODE_DOCUMENT_TITLE = "Unavailable UI code document"
 UNAVAILABLE_UI_STATE_SURFACE_TITLE = "Unavailable UI state surface"
 
@@ -133,10 +144,13 @@ class UiBridgeOperation(ABC, metaclass=AutoRegisterMeta):
     name: ClassVar[str | None] = None
     request_type: ClassVar[type]
     result_type: ClassVar[type]
-    requires_auth: ClassVar[bool] = True
     bridge_feature: ClassVar[str | None] = None
     success_outcome: ClassVar[str] = "completed"
     failure_error_code: ClassVar[str] = "ui_bridge_operation_failed"
+
+    @classmethod
+    def is_authorized(cls, request_token: str | None, expected_token: str) -> bool:
+        return request_token == expected_token
 
     @classmethod
     def for_name(cls, operation_name: str) -> type[UiBridgeOperation]:
@@ -354,7 +368,11 @@ class UiBridgeOperationStatusQuery(UiBridgeOperation):
 class UiBridgeStatusOperation(UiBridgeRequestlessOperation):
     name = "status"
     result_type = UiBridgeStatus
-    requires_auth = False
+
+    @classmethod
+    def is_authorized(cls, request_token: str | None, expected_token: str) -> bool:
+        del request_token, expected_token
+        return True
 
     @classmethod
     def as_served(cls, result: UiBridgeStatus, binding: UiBridgeConnectionSpec):
@@ -963,19 +981,6 @@ def default_ui_bridge_descriptor_dir() -> Path:
     return ui_bridge_descriptor_dirs()[0]
 
 
-class UiBridgeGatewayABC(ABC):
-    """Transport to a running UI bridge, generic over the operation."""
-
-    @abstractmethod
-    def invoke(
-        self,
-        connection: UiBridgeConnectionSpec,
-        operation: type[UiBridgeOperation],
-        request,
-    ):
-        raise NotImplementedError
-
-
 class UiBridgeGatewayErrorABC(ABC):
     """Gateway-originated bridge failure that knows its agent-facing errors."""
 
@@ -1143,9 +1148,9 @@ class UiBridgeConnectionResolution(UiBridgeConnectionSpec):
                 "The resolved UI bridge descriptor has no descriptor-file identity."
             )
         reread = _read_bridge_descriptor(Path(expected.descriptor_file_path))
-        if not reread.ok or reread.descriptor is None:
+        current = reread.public_summary_for(expected.status)
+        if current is None:
             return reread.errors
-        current = reread.descriptor.public_summary(expected.status)
         if current != expected:
             return self._endpoint_identity_errors(
                 "The UI bridge descriptor changed while its status was being checked."
@@ -1179,6 +1184,11 @@ class UiBridgeDescriptorReadResult:
     @property
     def ok(self) -> bool:
         return self.descriptor is not None and not self.errors
+
+    def public_summary_for(self, status: str) -> UiBridgeDescriptorSummary | None:
+        if not self.ok or self.descriptor is None:
+            return None
+        return self.descriptor.public_summary(status)
 
 
 @dataclass(slots=True)
@@ -1467,17 +1477,279 @@ def resolve_ui_bridge_connection(
     )
 
 
+def project_object_state_fields(
+    query: UiObjectStateFieldListQuery,
+    catalog: UiObjectStateScopeCatalog,
+) -> UiObjectStateFieldListResult:
+    """Project scope catalogs through an ObjectState field query."""
+    matched_scopes: list[UiObjectStateFieldScopeProjection] = []
+    matched_field_count = 0
+    returned_field_count = 0
+    source_truncated = False
+    remaining_offset = query.field_offset
+    requested_field_paths = set(query.field_paths)
+    requested_scope_ids = set(query.scope_ids)
+    contains_terms = query.contains_terms
+
+    for scope in catalog.scopes:
+        scope_id = scope.identity.object_state_scope_id
+        if requested_scope_ids and scope_id not in requested_scope_ids:
+            continue
+        if scope.field_page and scope.field_page.truncated:
+            source_truncated = True
+        field_paths = tuple(field.address.field_path for field in scope.fields)
+        container_field_paths = frozenset(
+            fp
+            for fp in field_paths
+            if any(
+                DottedFieldPath(fp).contains_path(other_path)
+                for other_path in field_paths
+                if other_path != fp
+            )
+        )
+        fields: list[UiObjectStateFieldProjection] = []
+        for field in scope.fields:
+            field_path = field.address.field_path
+            exact_field_match = field_path in requested_field_paths
+            if requested_field_paths and not exact_field_match:
+                continue
+            if contains_terms and not any(
+                term in field_path.lower() for term in contains_terms
+            ):
+                continue
+            if _is_excluded_container_field(query, field_path, exact_field_match, container_field_paths):
+                continue
+            if not query.include_clean_fields and not SemanticFields.matches(field):
+                continue
+            if not query.field_filter.matches(field):
+                continue
+            matched_field_count += 1
+            if remaining_offset:
+                remaining_offset -= 1
+                continue
+            if query.return_limit and returned_field_count >= query.return_limit:
+                continue
+            fields.append(_project_field(query, field))
+            returned_field_count += 1
+        if fields:
+            matched_scopes.append(
+                UiObjectStateFieldScopeProjection(
+                    scope_id=scope_id,
+                    object_type=scope.object_type,
+                    dirty_field_count=scope.dirty_field_count,
+                    signature_diff_field_count=scope.signature_diff_field_count,
+                    has_unsaved_changes=scope.has_unsaved_changes,
+                    has_default_overrides=scope.has_default_overrides,
+                    fields=tuple(fields),
+                )
+            )
+
+    next_offset = None
+    if matched_field_count > query.field_offset + returned_field_count:
+        next_offset = query.field_offset + returned_field_count
+
+    return UiObjectStateFieldListResult(
+        schema_version=SCHEMA_VERSION,
+        object_state_token=catalog.object_state_token,
+        current_branch=catalog.current_branch,
+        current_snapshot_index=catalog.current_snapshot_index,
+        requested_scope_ids=query.scope_ids,
+        field_paths=query.field_paths,
+        field_path_contains=query.field_path_contains,
+        field_filter=query.field_filter,
+        include_container_fields=query.include_container_fields,
+        matched_scope_count=len(matched_scopes),
+        matched_field_count=matched_field_count,
+        returned_field_count=returned_field_count,
+        field_limit=query.field_limit,
+        field_offset=query.field_offset,
+        next_offset=next_offset,
+        truncated=(
+            source_truncated or matched_field_count > query.field_offset + returned_field_count
+        ),
+        scopes=tuple(matched_scopes),
+        errors=catalog.errors,
+        warnings=catalog.warnings,
+    )
+
+
+def _is_excluded_container_field(
+    query: UiObjectStateFieldListQuery,
+    field_path: str,
+    exact_field_match: bool,
+    container_field_paths: set[str] | frozenset[str],
+) -> bool:
+    if query.include_container_fields or exact_field_match:
+        return False
+    return field_path in container_field_paths
+
+
+def _project_field(
+    query: UiObjectStateFieldListQuery,
+    field: UiObjectStateFieldSummary,
+) -> UiObjectStateFieldProjection:
+    return project_dataclass(
+        UiObjectStateFieldProjection,
+        field,
+        field_path=field.address.field_path,
+        raw_value=_compact_value(query, field.raw_value),
+        resolved_value=_compact_value(query, field.resolved_value),
+    )
+
+
+def _compact_value(
+    query: UiObjectStateFieldListQuery,
+    value: JsonValue | None,
+) -> JsonValue | None:
+    if isinstance(value, str) and len(value) > query.max_value_chars:
+        return {
+            "type": "str",
+            "length": len(value),
+            "truncated": True,
+            "preview": value[: query.max_value_chars],
+        }
+    if isinstance(value, (list, tuple)) and len(value) > query.max_value_items:
+        return {
+            "type": "sequence",
+            "length": len(value),
+            "truncated": True,
+            "preview": tuple(value[: query.max_value_items]),
+        }
+    if isinstance(value, Mapping) and len(value) > query.max_value_items:
+        preview = tuple(value.items())[: query.max_value_items]
+        return {
+            "type": "mapping",
+            "length": len(value),
+            "truncated": True,
+            "preview": {str(key): item for key, item in preview},
+        }
+    return value
+
+
+class ZMQUiBridgeGateway:
+    """Gateway that connects agent services to a running UI bridge over ZMQ."""
+
+    def invoke(
+        self,
+        connection: UiBridgeConnectionSpec,
+        operation: type[UiBridgeOperation],
+        request,
+    ):
+        return dataclass_from_mapping(
+            operation.result_type,
+            self._request(connection, operation, request),
+        )
+
+    def _request(
+        self,
+        connection: UiBridgeConnectionSpec,
+        operation: type[UiBridgeOperation],
+        request=None,
+    ) -> JsonObject:
+        if not connection.port:
+            raise UiBridgeGatewayUnavailableError
+        operation.validate_request(request)
+
+        envelope = UiBridgeRequestEnvelope(
+            schema_version=SCHEMA_VERSION,
+            bridge_protocol_version=UiBridgeApplication.current().protocol_version,
+            application=UiBridgeApplication.current().endpoint_application,
+            request_id=str(uuid.uuid4()),
+            operation=operation.require_name(),
+            auth_token=connection.auth_token,
+            payload=self._payload_object(request),
+        )
+        response_payload = self._send(connection, self._payload_object(envelope))
+        response = dataclass_from_mapping(
+            UiBridgeResponseEnvelope,
+            response_payload,
+        )
+        self._validate_response(envelope, response)
+        if not response.ok:
+            raise UiBridgeGatewayResponseError(response.errors)
+        return response.payload
+
+    def _send(
+        self,
+        connection: UiBridgeConnectionSpec,
+        request_payload: JsonObject,
+    ) -> JsonObject:
+        import zmq
+
+        context = zmq.Context.instance()
+        socket = context.socket(zmq.REQ)
+        timeout_ms = min(
+            max(connection.timeout_ms, UI_BRIDGE_CONTROL_TIMEOUT_MIN_MS),
+            UI_BRIDGE_CONTROL_TIMEOUT_MAX_MS,
+        )
+        request_operation = self._request_operation(request_payload)
+        socket.setsockopt(zmq.LINGER, 0)
+        socket.setsockopt(zmq.RCVTIMEO, timeout_ms)
+        socket.setsockopt(zmq.SNDTIMEO, timeout_ms)
+        try:
+            socket.connect(connection.zmq_data_url(UiBridgeApplication.current().transport_config))
+            socket.send_json(request_payload)
+            response = socket.recv_json()
+        except zmq.Again as exc:
+            raise UiBridgeGatewayTimeoutError(
+                operation=request_operation,
+                timeout_ms=timeout_ms,
+            ) from exc
+        finally:
+            socket.close(linger=0)
+        if not isinstance(response, Mapping):
+            raise TypeError(
+                f"UI bridge response must be a JSON object, got {type(response).__name__}"
+            )
+        return dict(response)
+
+    @staticmethod
+    def _request_operation(request_payload: JsonObject) -> str:
+        if "operation" not in request_payload:
+            raise ValueError("UI bridge request payload missing required field 'operation'.")
+        operation = request_payload["operation"]
+        if not isinstance(operation, str):
+            raise TypeError("UI bridge request payload field 'operation' must be a string.")
+        return operation
+
+    @staticmethod
+    def _payload_object(payload) -> JsonObject:
+        if payload is None:
+            return {}
+        json_payload = to_jsonable(payload)
+        if not isinstance(json_payload, Mapping):
+            raise TypeError(
+                f"UI bridge request payload must serialize to a JSON object, "
+                f"got {type(json_payload).__name__}"
+            )
+        return json_payload
+
+    @staticmethod
+    def _validate_response(
+        request: UiBridgeRequestEnvelope,
+        response: UiBridgeResponseEnvelope,
+    ) -> None:
+        if response.schema_version != SCHEMA_VERSION:
+            raise ValueError(f"Unsupported agent schema version: {response.schema_version}")
+        application = UiBridgeApplication.current()
+        if response.bridge_protocol_version != application.protocol_version:
+            raise ValueError(
+                f"Unsupported UI bridge protocol version: {response.bridge_protocol_version}"
+            )
+        application.endpoint_application.compatibility_with(response.application).require_match()
+        if response.request_id != request.request_id:
+            raise ValueError("UI bridge response request_id does not match request.")
+
+
 class UiBridgeService:
     """Run UI-bridge operations against the running UI an agent names."""
 
     def __init__(
         self,
-        gateway: UiBridgeGatewayABC | None = None,
+        gateway: ZMQUiBridgeGateway | None = None,
         path_policy: UiBridgeOutputPathPolicy | None = None,
     ) -> None:
         if gateway is None:
-            from formbridge.bridge.transport import ZMQUiBridgeGateway
-
             gateway = ZMQUiBridgeGateway()
         self.gateway = gateway
         self.path_policy = path_policy or UiBridgeApplication.current().output_path_policy()
