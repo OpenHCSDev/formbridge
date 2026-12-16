@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from math import isfinite
-from typing import TYPE_CHECKING, ClassVar, TypeVar
+from typing import TYPE_CHECKING, ClassVar, TypeVar, cast
 
 from metaclass_registry import AutoRegisterMeta
 from python_introspect import (
@@ -109,6 +109,19 @@ class UiBridgeOperationStatus(ABC, metaclass=AutoRegisterMeta):
 
         return failed
 
+    @classmethod
+    def resolve_widget_action_result(
+        cls,
+        result: UiWidgetActionInvokeResult,
+        operation: UiBridgeOperationRef,
+    ) -> UiWidgetActionInvokeResult:
+        return replace(
+            result,
+            invoked=False,
+            errors=operation.errors,
+            warnings=operation.warnings,
+        )
+
 
 class OperationRunning(UiBridgeOperationStatus):
     name = "running"
@@ -127,6 +140,27 @@ class OperationCompleted(UiBridgeOperationStatus):
     @classmethod
     def select_completion(cls, *, active, succeeded, failed):
         return succeeded
+
+    @classmethod
+    def resolve_widget_action_result(
+        cls,
+        result: UiWidgetActionInvokeResult,
+        operation: UiBridgeOperationRef,
+    ) -> UiWidgetActionInvokeResult:
+        outcome = operation.widget_action_outcome()
+        if outcome is None:
+            return replace(
+                result,
+                invoked=False,
+                errors=(*operation.errors, result._invalid_outcome_error(operation.outcome)),
+                warnings=operation.warnings,
+            )
+        return replace(
+            result,
+            invoked=outcome.invoked,
+            errors=operation.errors,
+            warnings=operation.warnings,
+        )
 
 
 class OperationFailed(UiBridgeOperationStatus):
@@ -158,7 +192,7 @@ class UiBridgeApplicationIdentity:
 
 
 @dataclass(frozen=True, kw_only=True)
-class UiBridgeDescriptorFileRef:
+class UiBridgeDescriptorFileRef(UiBridgeInstanceIdentity):
     descriptor_file_path: str | None = None
 
 
@@ -167,8 +201,6 @@ class UiCodeDocumentIdentity:
     document_id: str
 
     def as_document_identity(self) -> UiCodeDocumentIdentity:
-        if type(self) is UiCodeDocumentIdentity:
-            return self
         return UiCodeDocumentIdentity(document_id=self.document_id)
 
 
@@ -177,8 +209,6 @@ class UiStateSurfaceIdentity:
     surface_id: str
 
     def as_surface_identity(self) -> UiStateSurfaceIdentity:
-        if type(self) is UiStateSurfaceIdentity:
-            return self
         return UiStateSurfaceIdentity(surface_id=self.surface_id)
 
 
@@ -211,8 +241,6 @@ class UiWindowIdentity:
     window_id: str
 
     def as_identity(self) -> UiWindowIdentity:
-        if type(self) is UiWindowIdentity:
-            return self
         return UiWindowIdentity(window_id=self.window_id)
 
 
@@ -334,18 +362,6 @@ class UiCodeDocumentCurrentRevision:
 
 
 @dataclass(frozen=True, kw_only=True)
-class UiCodeDocumentBaseRevision:
-    base_revision_token: str = field(
-        metadata={
-            AGENT_PARAMETER_DESCRIPTION_METADATA_KEY: (
-                "Base revision returned by the corresponding state/code-document "
-                "read operation; this is not an action selection token."
-            )
-        }
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
 class UiCodeDocumentOptionalBaseRevision:
     base_revision_token: str | None = field(
         default=None,
@@ -386,10 +402,7 @@ class UiBridgeConfirmationRequirementCarrier:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class UiBridgeConnectionFields(
-    UiBridgeInstanceIdentity,
-    UiBridgeDescriptorFileRef,
-):
+class UiBridgeConnectionFields(UiBridgeDescriptorFileRef):
     """Sparse connection-field projection for descriptor/env/MCP inputs."""
 
     host: NonBlankString | None = None
@@ -411,7 +424,6 @@ class UiBridgeConnectionRequest(UiBridgeConnectionFields):
 @dataclass(frozen=True, slots=True)
 class UiBridgeConnectionSpec(
     EndpointConnectionSpec,
-    UiBridgeInstanceIdentity,
     UiBridgeDescriptorFileRef,
 ):
     timeout_ms: PositiveInteger = 5000
@@ -431,7 +443,6 @@ class UiBridgeConnectionSpec(
 @dataclass(frozen=True, slots=True)
 class UiBridgeEndpointIdentity(
     EndpointConnectionFields,
-    UiBridgeInstanceIdentity,
     UiBridgeDescriptorFileRef,
 ):
     """Exact public identity of one descriptor-backed UI bridge endpoint."""
@@ -502,7 +513,6 @@ class UiBridgeDescriptorSummary(
     AgentTimedStatusEnvelope,
     EndpointConnectionFields,
     UiBridgeApplicationIdentity,
-    UiBridgeInstanceIdentity,
     UiBridgeDescriptorFileRef,
 ):
     pid: int
@@ -514,9 +524,9 @@ class UiBridgeCatalog(AgentResultEnvelope):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class UiBridgeStatus(AgentResultEnvelope, 
+class UiBridgeStatus(
+    AgentResultEnvelope,
     EndpointConnectionFields,
-    UiBridgeInstanceIdentity,
     UiBridgeDescriptorFileRef,
 ):
     reachable: bool
@@ -612,13 +622,6 @@ class UiCatalogPageCarrier:
     """Inherited carrier for catalog responses that expose a nested page object."""
 
     page: UiCatalogPageMetadata | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class UiFieldCatalogPageCarrier:
-    """Inherited carrier for field-list pagination nested under a scope summary."""
-
-    field_page: UiCatalogPageMetadata | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1583,32 +1586,16 @@ class UiWidgetActionInvokeResult(
             status = UiBridgeOperationStatus.named(operation.status)
         except ValueError:
             status = OperationUnavailable
-        try:
-            outcome = (
-                UiWidgetActionInvocationOutcome(operation.outcome)
-                if operation.outcome is not None
-                else None
-            )
-        except ValueError:
-            outcome = None
-        errors = operation.errors
-        if status is OperationCompleted and outcome is None:
-            errors = (
-                *errors,
-                AgentError(
-                    code=UiWidgetActionIssueCode.OPERATION_OUTCOME_INVALID.value,
-                    message=(
-                        "The widget action operation completed without a declared "
-                        f"terminal outcome: {operation.outcome!r}."
-                    ),
-                ),
-            )
-        invoked = outcome.invoked if status is OperationCompleted and outcome is not None else False
-        return replace(
-            self,
-            invoked=invoked,
-            errors=errors,
-            warnings=operation.warnings,
+        return status.resolve_widget_action_result(self, operation)
+
+    @staticmethod
+    def _invalid_outcome_error(raw_outcome: str | None) -> AgentError:
+        return AgentError(
+            code=UiWidgetActionIssueCode.OPERATION_OUTCOME_INVALID.value,
+            message=(
+                "The widget action operation completed without a declared "
+                f"terminal outcome: {raw_outcome!r}."
+            ),
         )
 
 
@@ -1809,7 +1796,7 @@ class UiObjectStateFieldMutationResult(AgentResultEnvelope):
 
 
 @dataclass(frozen=True, slots=True)
-class UiObjectStateScopeSummary(UiFieldCatalogPageCarrier):
+class UiObjectStateScopeSummary:
     schema_version: str
     identity: UiObjectStateScopeIdentity
     object_type: str
@@ -1823,6 +1810,7 @@ class UiObjectStateScopeSummary(UiFieldCatalogPageCarrier):
     last_changed_field: str | None = None
     registered: bool = True
     fields: tuple[UiObjectStateFieldSummary, ...] = ()
+    field_page: UiCatalogPageMetadata | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2145,13 +2133,20 @@ class UiBridgeBranchMutationPolicy(UiBridgeConfirmationPolicy):
 @dataclass(frozen=True, slots=True)
 class UiCodeDocumentApplyRequest(
     UiCodeDocumentIdentity,
-    UiCodeDocumentBaseRevision,
     SelectedScopeIdsCarrier,
     UiBridgeConfirmationPolicy,
     UiMutationRequestTokenCarrier,
     AgentCliRequest,
 ):
     source: str
+    base_revision_token: str = field(
+        metadata={
+            AGENT_PARAMETER_DESCRIPTION_METADATA_KEY: (
+                "Base revision returned by the corresponding state/code-document "
+                "read operation; this is not an action selection token."
+            )
+        }
+    )
     snapshot_label: str | None = None
     apply_if_time_traveling: bool = False
 
@@ -2184,15 +2179,10 @@ class UiCodeDocumentApplyRequest(
         )
 
     def as_tool_arguments(self) -> JsonObject:
+        raw = cast(JsonObject, to_jsonable(self))
         return {
-            "document_id": self.document_id,
-            "source": self.source,
-            "base_revision_token": self.base_revision_token,
-            "selection_mode": self.selection_mode,
-            "selected_scope_ids": list(self.selected_scope_ids),
+            **{k: v for k, v in raw.items() if k != "confirmation_requirement"},
             "require_confirmation": self.confirmation_is_required(),
-            "snapshot_label": self.snapshot_label,
-            "apply_if_time_traveling": self.apply_if_time_traveling,
             "request_token": self.request_token.value,
         }
 
@@ -2415,6 +2405,14 @@ class UiBridgeOperationRef(AgentTimedStatusEnvelope):
     completed_at_unix: float | None = None
     outcome: str | None = None
     result_payload: JsonObject | None = None
+
+    def widget_action_outcome(self) -> UiWidgetActionInvocationOutcome | None:
+        if self.outcome is None:
+            return None
+        try:
+            return UiWidgetActionInvocationOutcome(self.outcome)
+        except ValueError:
+            return None
 
 
 @dataclass(frozen=True, slots=True)

@@ -445,7 +445,7 @@ class UiBridgeControlServer:
                 operation = UiBridgeOperation.for_name(request.operation)
             except KeyError as exc:
                 raise UiBridgeUnsupportedOperationError(request.operation) from exc
-            if operation.requires_auth and request.auth_token != self._auth_token:
+            if not operation.is_authorized(request.auth_token, self._auth_token):
                 raise PermissionError("UI bridge auth token is missing or invalid.")
             result = operation.as_served(
                 self._bridge.invoke(operation, operation.decode_request(request.payload)),
