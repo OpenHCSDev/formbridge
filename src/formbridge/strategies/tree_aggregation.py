@@ -15,22 +15,6 @@ class TreeAggregationPolicyABC(ABC):
         """Return aggregated percent for this node."""
 
 
-class MeanTreeAggregationPolicy(TreeAggregationPolicyABC):
-    """Arithmetic mean over children."""
-
-    def aggregate(self, node_percent: float, children: Sequence[float]) -> float:
-        if not children:
-            return 0.0
-        return sum(children) / len(children)
-
-
-class ExplicitPercentTreeAggregationPolicy(TreeAggregationPolicyABC):
-    """Use node-local percent directly."""
-
-    def aggregate(self, node_percent: float, children: Sequence[float]) -> float:
-        return node_percent
-
-
 @dataclass(frozen=True)
 class TreeAggregationPolicyRegistry:
     """Typed policy registry with fail-loud lookups."""

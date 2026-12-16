@@ -156,9 +156,6 @@ class UiBridgeServerBinding(UiBridgeConnectionSpec):
     def connection(self) -> EndpointConnectionSpec:
         return self.public_connection()
 
-    def token_bearing_connection(self) -> UiBridgeConnectionSpec:
-        return self
-
 
 @dataclass(slots=True)
 class UiBridgeUnsupportedOperationError(LookupError):

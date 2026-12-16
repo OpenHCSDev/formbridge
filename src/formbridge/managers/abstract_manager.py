@@ -225,9 +225,6 @@ class AbstractManager(ABC):
     def dirty_fields_for(self, item: Any) -> set[Any]:
         return self._visual_tracker.dirty_fields(self.scope_for_item(item))
 
-    def signature_diff_fields_for(self, item: Any) -> set[Any]:
-        return self._visual_tracker.signature_diff_fields(self.scope_for_item(item))
-
     def queue_flash_batch(self, scope_ids: Sequence[str]) -> None:
         if self._flash_coordinator is not None:
             self._flash_coordinator.queue_flash_batch(scope_ids)

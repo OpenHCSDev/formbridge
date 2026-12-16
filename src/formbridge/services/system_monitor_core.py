@@ -5,19 +5,12 @@ This module provides pure system metrics collection without any visualization de
 Can be used by any UI framework (PyQt, Textual, etc.) for system monitoring.
 """
 
-import platform
 import time
 from collections import deque
 from dataclasses import dataclass
 
-import psutil
 
 from formbridge.services.system_metrics_sampler import (
-    GPU_AVAILABLE,
-    CpuMetrics,
-    GpuMetrics,
-    GPUtil,
-    MemoryMetrics,
     SystemMetrics,
     SystemMetricsSampler,
 )
@@ -84,17 +77,6 @@ class SystemMonitorCore:
             self.vram_history.append(0)
             self.time_stamps.append(0)
 
-    def update_metrics(self) -> None:
-        """
-        Update system metrics and cache current values.
-
-        Collects CPU, RAM, GPU, and VRAM usage and appends to history.
-        Updates the typed internal cache for efficient access.
-        """
-        if self._sampler is None:
-            self._sampler = SystemMetricsSampler()
-        self.record_metrics(self._sampler.collect_metrics())
-
     def record_metrics(
         self,
         metrics: SystemMetrics,
@@ -124,37 +106,6 @@ class SystemMonitorCore:
             gpu=tuple(self.gpu_history),
             vram=tuple(self.vram_history),
             timestamps=tuple(self.time_stamps),
-        )
-
-    def get_system_info(self) -> SystemInformation:
-        """Return one typed static system-information snapshot."""
-
-        gpu_metrics = GpuMetrics.unavailable("GPU Not Available")
-        if GPU_AVAILABLE:
-            try:
-                gpus = GPUtil.getGPUs()
-                if gpus:
-                    gpu = gpus[0]
-                    gpu_metrics = GpuMetrics(
-                        gpu_percent=gpu.load * 100,
-                        vram_percent=gpu.memoryUtil * 100,
-                        gpu_name=gpu.name,
-                        gpu_temp=gpu.temperature,
-                        vram_used_mb=gpu.memoryUsed,
-                        vram_total_mb=gpu.memoryTotal,
-                    )
-            except Exception:
-                pass
-
-        memory = psutil.virtual_memory()
-        return SystemInformation(
-            operating_system=platform.system(),
-            operating_system_version=platform.version(),
-            metrics=SystemMetrics(
-                cpu=CpuMetrics(cpu_cores=psutil.cpu_count() or 0),
-                memory=MemoryMetrics.from_psutil(memory),
-                gpu=gpu_metrics,
-            ),
         )
 
     def reset_history(self) -> None:

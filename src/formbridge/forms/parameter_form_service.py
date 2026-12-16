@@ -28,7 +28,6 @@ from objectstate import (
     ObjectState,
     UIParameterVisibilityRequest,
     get_base_type_for_lazy,
-    has_lazy_resolution,
     should_hide_ui_parameter,
 )
 from python_introspect import (
@@ -45,7 +44,6 @@ from formbridge.forms.parameter_info_types import OptionalDataclassInfo, Paramet
 from formbridge.forms.parameter_type_utils import ParameterTypeUtils
 from formbridge.forms.parameter_value_contracts import (
     FormObject,
-    NestedManagerMap,
     ParameterDefaultsByName,
     ParameterDescriptionByPath,
     ParameterDescriptionProvider,
@@ -673,35 +671,6 @@ class ParameterFormService:
             "optional_checkbox_id": f"{base_field_id}_{param_name}_enabled",
         }
 
-    def should_use_concrete_values(
-        self, current_value: ParameterValue | None, is_global_editing: bool = False
-    ) -> bool:
-        """
-        Determine whether to use concrete values for a dataclass parameter.
-
-        Args:
-            current_value: The current parameter value
-            is_global_editing: Whether in global configuration editing mode
-
-        Returns:
-            True if concrete values should be used
-        """
-        if current_value is None:
-            return False
-
-        if is_global_editing:
-            return True
-
-        # If current_value is a concrete dataclass instance, use its values
-        if self._type_utils.is_concrete_dataclass(current_value):
-            return True
-
-        # For lazy dataclasses, return True so we can extract raw values from them
-        if self._type_utils.is_lazy_dataclass(current_value):
-            return True
-
-        return False
-
     def extract_nested_parameters(
         self,
         dataclass_instance: FormObject | None,
@@ -796,54 +765,6 @@ class ParameterFormService:
         )
 
         return self.analyze_parameters(nested_input)
-
-    def reset_nested_managers(
-        self, nested_managers: NestedManagerMap, obj_type: type, current_config
-    ) -> None:
-        """Reset all nested managers - fail loud, no defensive programming."""
-        for nested_manager in nested_managers.values():
-            # All nested managers must have reset_all_parameters method
-            nested_manager.reset_all_parameters()
-
-    def get_reset_value_for_parameter(
-        self,
-        param_name: str,
-        param_type: type,
-        obj_type: type,
-        is_global_config_editing: bool | None = None,
-    ) -> ParameterValue | None:
-        """
-        Get the reset value for one parameter.
-
-        Args:
-            param_name: Name of the parameter to reset
-            param_type: Type of the parameter (int, str, bool, etc.)
-            obj_type: The specific dataclass type
-            is_global_config_editing: Whether global config is being edited (detected if None)
-
-        Returns:
-            - For global config editing: Actual default values
-            - For lazy config editing: None to show placeholder text
-        """
-        # Context-driven behavior: Use the editing context to determine reset behavior
-        # This follows the architectural principle that behavior is determined by context
-        # of usage rather than intrinsic properties of the dataclass.
-
-        # Context-driven behavior: Use explicit context when provided
-        # Auto-detect editing mode if not explicitly provided
-        if is_global_config_editing is None:
-            is_global_config_editing = not has_lazy_resolution(obj_type)
-
-        # Context-driven behavior: Reset behavior depends on editing context
-        if is_global_config_editing:
-            # Global config editing: Reset to actual default values
-            # Users expect to see concrete defaults when editing global configuration
-            return self._get_actual_dataclass_field_default(param_name, obj_type)
-        else:
-            # CRITICAL FIX: For lazy config editing, always return None
-            # This ensures reset shows inheritance chain values (like compiler resolution)
-            # instead of concrete values from thread-local context
-            return None
 
     def _get_actual_dataclass_field_default(
         self, param_name: str, obj_type: type

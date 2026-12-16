@@ -162,30 +162,6 @@ class ProcessTracker:
         """
         return self.process_info.get(pid)
 
-    def get_status_icon(self, pid: int | None) -> str:
-        """
-        Get status icon for a process.
-
-        Args:
-            pid: Process ID (None returns unknown icon)
-
-        Returns:
-            str: Status icon (🟢 alive, ⚫ dead, ❓ unknown)
-        """
-        return self.pid_liveness(pid).icon
-
-    def get_status_text(self, pid: int | None) -> str:
-        """
-        Get human-readable status text for a process.
-
-        Args:
-            pid: Process ID (None returns "Unknown")
-
-        Returns:
-            str: Status text ("Running", "Terminated", "Unknown")
-        """
-        return self.pid_liveness(pid).label
-
     def pid_liveness(self, pid: int | None) -> ProcessLiveness:
         """Resolve best-effort liveness when only a PID is available."""
 

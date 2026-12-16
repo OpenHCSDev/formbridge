@@ -16,10 +16,6 @@ EXTERNAL_EDITOR_ENABLED_VALUES = frozenset(("1", "true", "yes"))
 DeclarationT = TypeVar("DeclarationT")
 
 
-class WindowCodeDocumentError(RuntimeError):
-    """Raised when a managed window cannot service a code-document request."""
-
-
 @dataclass(frozen=True, slots=True)
 class WindowCodeDocument(Generic[DeclarationT]):
     """Rendered code document owned by one managed window."""

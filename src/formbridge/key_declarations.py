@@ -318,13 +318,6 @@ class KeyPreference:
         return self.id if self.id is not None else self.shared_identity(mode)
 
 
-class SharedKeyPreference(KeyPreference):
-    """A native command on an arrow always shares the arrow's preference, whatever id it carries."""
-
-    def preference_identity(self, mode: type[InputMode]) -> str | None:
-        return self.shared_identity(mode)
-
-
 @dataclass(frozen=True)
 class KeymapClaim:
     """A detached default claim, with its original nominal invocation intact."""
