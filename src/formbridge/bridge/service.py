@@ -254,33 +254,17 @@ class UiBridgeRequestlessOperation(UiBridgeOperation):
         return handler()
 
 
+SERVED_OPERATION_HANDLERS: dict[int, type[UiBridgeOperation]] = {}
+
+
 def serves(operation: type[UiBridgeOperation]) -> Callable[[Callable], Callable]:
     """Mark the running UI's implementation of one wire operation."""
 
     def mark(handler: Callable) -> Callable:
-        handler.served_operation = operation
+        SERVED_OPERATION_HANDLERS[id(handler)] = operation
         return handler
 
     return mark
-
-
-class UiBridgeOperationServer:
-    """Implementation side of the family: one ``@serves`` method per operation."""
-
-    served_operations: ClassVar[dict[type[UiBridgeOperation], Callable]] = {}
-
-    def __init_subclass__(cls, **kwargs) -> None:
-        super().__init_subclass__(**kwargs)
-        cls.served_operations = {
-            handler.served_operation: handler
-            for klass in reversed(cls.__mro__)
-            for handler in vars(klass).values()
-            if hasattr(handler, "served_operation")
-        }
-
-    def invoke(self, operation: type[UiBridgeOperation], request=None):
-        handler = self.served_operations[operation]
-        return operation.serve(handler.__get__(self), request)
 
 
 # -- operation groups: the status feature tag and shared failure answers -----

@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import TypeVar
+from typing import ClassVar, TypeVar
 
 from objectstate.object_state import ObjectStateRegistry
 from python_introspect import project_dataclass, to_jsonable
@@ -115,16 +115,17 @@ from formbridge.bridge.service import (
     UiBridgeMutateObjectStateFieldOperation,
     UiBridgeNavigateWindowOperation,
     UiBridgeOperation,
-    UiBridgeOperationServer,
     UiBridgeRestoreSnapshotOperation,
     UiBridgeSnapshotWindowOperation,
     UiBridgeStatusOperation,
     UiBridgeSwitchBranchOperation,
     UiBridgeTimeTravelHeadOperation,
     UiBridgeValidateDocumentOperation,
+    SERVED_OPERATION_HANDLERS,
     UiBridgeWidgetTreeOperation,
     serves,
 )
+from formbridge.bridge.object_state import mutate_object_state_field
 from formbridge.contracts import SCHEMA_VERSION, AgentError, AgentResultEnvelope, AgentWarning
 from formbridge.services.main_thread_dispatch import MainThreadDispatcher
 
@@ -141,78 +142,6 @@ class UiCodeDocumentValidationError(ValueError):
 
 class UiBridgeBusyError(RuntimeError):
     """Raised when a mutating UI bridge operation is already running."""
-
-
-class UiBridgeMutationGate:
-    """Serialize mutating bridge operations for one running UI."""
-
-    def __init__(self, tracker: UiBridgeOperationTracker) -> None:
-        self._lock = threading.Lock()
-        self._tracker = tracker
-
-    def run(
-        self,
-        *,
-        operation_type: type[UiBridgeOperation],
-        target_id: str | None,
-        callback: Callable[
-            [UiBridgeOperationRef],
-            AgentResultEnvelope,
-        ],
-    ):
-        operation = self.begin(operation_type=operation_type, target_id=target_id)
-        try:
-            result = callback(operation)
-            self.complete(operation, operation_type, result)
-            return result
-        except Exception as exc:
-            self.fail(operation, exc)
-            raise
-
-    def begin(
-        self,
-        *,
-        operation_type: type[UiBridgeOperation],
-        target_id: str | None,
-    ) -> UiBridgeOperationRef:
-        """Start one serialized mutation and return its pollable operation ref."""
-        if not self._lock.acquire(blocking=False):
-            raise UiBridgeBusyError("A mutating UI bridge operation is already running.")
-        return self._tracker.start(operation_type.require_name(), target_id)
-
-    def complete(
-        self,
-        operation: UiBridgeOperationRef,
-        operation_type: type[UiBridgeOperation],
-        result: AgentResultEnvelope,
-    ) -> None:
-        """Complete a mutation successfully and release the mutation gate."""
-        try:
-            self._tracker.complete(
-                operation.identity.operation_id,
-                status=OperationCompleted,
-                outcome=operation_type.outcome(result),
-                errors=result.errors,
-                warnings=result.warnings,
-            )
-        finally:
-            self._lock.release()
-
-    def fail(
-        self,
-        operation: UiBridgeOperationRef,
-        exception: Exception,
-    ) -> None:
-        """Complete a mutation as failed and release the mutation gate."""
-        try:
-            self._tracker.complete(
-                operation.identity.operation_id,
-                status=OperationFailed,
-                outcome="error",
-                errors=(AgentError.from_exception("ui_bridge_operation_failed", exception),),
-            )
-        finally:
-            self._lock.release()
 
 
 class UiBridgeOperationTracker(UiLiveOverviewContributorABC):
@@ -412,31 +341,6 @@ class UiBridgeOperationTracker(UiLiveOverviewContributorABC):
         if route.target_id is None:
             return operation.identity.operation_id
         return f"{route.target_id} ({operation.identity.operation_id})"
-
-
-@dataclass(slots=True)
-class UiBridgePostedMutation:
-    """Completion box for a mutation that may run inline or on the Qt event loop."""
-
-    result: AgentResultEnvelope | None = None
-    error: Exception | None = None
-
-    @property
-    def completed(self) -> bool:
-        return self.result is not None or self.error is not None
-
-    def complete(self, result: AgentResultEnvelope) -> None:
-        self.result = result
-
-    def fail(self, error: Exception) -> None:
-        self.error = error
-
-    def require_result(self) -> AgentResultEnvelope:
-        if self.error is not None:
-            raise self.error
-        if self.result is None:
-            raise RuntimeError("Queued UI bridge mutation has not completed.")
-        return self.result
 
 
 class UiObjectStateSnapshotProvider(UiBridgeSnapshotProviderABC):
@@ -760,11 +664,30 @@ class UiCodeDocumentApplyLabel:
         return cls(identity.default_edit_label)
 
 
-class UiAgentBridgeService(UiBridgeOperationServer):
+class UiAgentBridgeService:
     """In-process UI bridge owned by the running UI; applications subclass it.
 
     UI work runs on the owner thread through ``dispatcher``.
     """
+
+    served_operations: ClassVar[dict[type[UiBridgeOperation], Callable]] = {}
+
+    @classmethod
+    def _collect_served_operations(cls) -> dict[type[UiBridgeOperation], Callable]:
+        return {
+            operation: handler
+            for klass in reversed(cls.__mro__)
+            for handler in vars(klass).values()
+            if (operation := SERVED_OPERATION_HANDLERS.get(id(handler))) is not None
+        }
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        cls.served_operations = cls._collect_served_operations()
+
+    def invoke(self, operation: type[UiBridgeOperation], request=None):
+        handler = self.served_operations[operation]
+        return operation.serve(handler.__get__(self), request)
 
     def __init__(
         self,
@@ -779,7 +702,7 @@ class UiAgentBridgeService(UiBridgeOperationServer):
         self._dispatcher = dispatcher
         self._snapshot_provider = snapshot_provider or UiObjectStateSnapshotProvider()
         self._operation_tracker = operation_tracker or UiBridgeOperationTracker()
-        self._mutation_gate = UiBridgeMutationGate(self._operation_tracker)
+        self._mutation_lock = threading.Lock()
         self._object_state_mutation_authorizer = object_state_mutation_authorizer
         self._registry = registry or UiBridgeSurfaceRegistry()
         if provider_set is not None:
@@ -807,6 +730,64 @@ class UiAgentBridgeService(UiBridgeOperationServer):
     ) -> None:
         self._registry.register_object_state_scope_provider(provider)
 
+    def _begin_mutation(
+        self,
+        *,
+        operation_type: type[UiBridgeOperation],
+        target_id: str | None,
+    ) -> UiBridgeOperationRef:
+        if not self._mutation_lock.acquire(blocking=False):
+            raise UiBridgeBusyError("A mutating UI bridge operation is already running.")
+        return self._operation_tracker.start(operation_type.require_name(), target_id)
+
+    def _complete_mutation(
+        self,
+        operation: UiBridgeOperationRef,
+        operation_type: type[UiBridgeOperation],
+        result: AgentResultEnvelope,
+    ) -> None:
+        try:
+            self._operation_tracker.complete(
+                operation.identity.operation_id,
+                status=OperationCompleted,
+                outcome=operation_type.outcome(result),
+                errors=result.errors,
+                warnings=result.warnings,
+            )
+        finally:
+            self._mutation_lock.release()
+
+    def _fail_mutation(
+        self,
+        operation: UiBridgeOperationRef,
+        exception: Exception,
+    ) -> None:
+        try:
+            self._operation_tracker.complete(
+                operation.identity.operation_id,
+                status=OperationFailed,
+                outcome="error",
+                errors=(AgentError.from_exception("ui_bridge_operation_failed", exception),),
+            )
+        finally:
+            self._mutation_lock.release()
+
+    def _run_mutation(
+        self,
+        *,
+        operation_type: type[UiBridgeOperation],
+        target_id: str | None,
+        callback: Callable[[UiBridgeOperationRef], AgentResultEnvelope],
+    ):
+        operation = self._begin_mutation(operation_type=operation_type, target_id=target_id)
+        try:
+            result = callback(operation)
+            self._complete_mutation(operation, operation_type, result)
+            return result
+        except Exception as exc:
+            self._fail_mutation(operation, exc)
+            raise
+
     def _submit_mutation(
         self,
         *,
@@ -815,29 +796,33 @@ class UiAgentBridgeService(UiBridgeOperationServer):
         request: object,
         callback: Callable[[UiBridgeOperationRef], AgentResultEnvelope],
     ) -> AgentResultEnvelope:
-        operation = self._mutation_gate.begin(
+        operation = self._begin_mutation(
             operation_type=operation_type,
             target_id=target_id,
         )
-        submitted = UiBridgePostedMutation()
+        posted_result: AgentResultEnvelope | None = None
+        posted_error: Exception | None = None
 
         def run() -> None:
+            nonlocal posted_result, posted_error
             try:
                 result = callback(operation)
-                self._mutation_gate.complete(operation, operation_type, result)
-                submitted.complete(result)
+                self._complete_mutation(operation, operation_type, result)
+                posted_result = result
             except Exception as exc:
-                self._mutation_gate.fail(operation, exc)
-                submitted.fail(exc)
+                self._fail_mutation(operation, exc)
+                posted_error = exc
 
         try:
             self._dispatcher.post(run)
         except Exception as exc:
-            self._mutation_gate.fail(operation, exc)
+            self._fail_mutation(operation, exc)
             raise
 
-        if submitted.completed:
-            return submitted.require_result()
+        if posted_error is not None:
+            raise posted_error
+        if posted_result is not None:
+            return posted_result
         return operation_type.accepted(request, operation)
 
     @serves(UiBridgeStatusOperation)
@@ -945,8 +930,6 @@ class UiAgentBridgeService(UiBridgeOperationServer):
         request: UiObjectStateFieldMutationRequest,
     ) -> UiObjectStateFieldMutationResult:
         def run(operation: UiBridgeOperationRef) -> UiObjectStateFieldMutationResult:
-            from formbridge.bridge.object_state import mutate_object_state_field
-
             result = mutate_object_state_field(
                 request,
                 before_mutation=self._object_state_mutation_authorizer,
@@ -961,7 +944,7 @@ class UiAgentBridgeService(UiBridgeOperationServer):
 
         try:
             return self._dispatcher.call(
-                lambda: self._mutation_gate.run(
+                lambda: self._run_mutation(
                     operation_type=UiBridgeMutateObjectStateFieldOperation,
                     target_id=(f"{request.object_state_scope_id}:{request.field_path}"),
                     callback=run,
@@ -1278,5 +1261,8 @@ class UiAgentBridgeService(UiBridgeOperationServer):
             receipt=UiMutationReceipt.rejected_for(request.request_token),
             errors=(error,),
         )
+
+
+UiAgentBridgeService.served_operations = UiAgentBridgeService._collect_served_operations()
 
 
