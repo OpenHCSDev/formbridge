@@ -9,7 +9,6 @@ import secrets
 import threading
 import time
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
@@ -240,119 +239,6 @@ class UiBridgeValueErrorClassifier(UiBridgeRequestExceptionClassifier):
     error_code = "invalid_ui_bridge_request"
 
 
-class UiBridgeRequestDispatcher:
-    """Route validated UI bridge envelopes to the in-process bridge service."""
-
-    def __init__(
-        self,
-        bridge: UiAgentBridgeService,
-        *,
-        auth_token: str,
-        binding_supplier: Callable[[], UiBridgeServerBinding],
-    ) -> None:
-        self._bridge = bridge
-        self._auth_token = auth_token
-        self._binding_supplier = binding_supplier
-
-    @property
-    def bridge(self) -> UiAgentBridgeService:
-        return self._bridge
-
-    def dispatch(self, payload: JsonObject) -> JsonObject:
-        try:
-            request = dataclass_from_mapping(
-                UiBridgeRequestEnvelope,
-                payload,
-            )
-            self._validate_request_contract(request)
-            operation = self._operation(request.operation)
-            self._validate_auth(request, operation)
-            result = operation.as_served(
-                self._bridge.invoke(operation, operation.decode_request(request.payload)),
-                self._binding_supplier(),
-            )
-            response = UiBridgeResponseEnvelope(
-                schema_version=SCHEMA_VERSION,
-                bridge_protocol_version=UiBridgeApplication.current().protocol_version,
-                application=UiBridgeApplication.current().endpoint_application,
-                request_id=request.request_id,
-                ok=True,
-                payload=self._result_payload(result),
-            )
-        except Exception as exc:
-            response = self._error_response(payload, exc)
-        return self._response_payload(response)
-
-    def _validate_request_contract(self, request: UiBridgeRequestEnvelope) -> None:
-        if request.schema_version != SCHEMA_VERSION:
-            raise ValueError(f"Unsupported agent schema version: {request.schema_version}")
-        if request.bridge_protocol_version != UiBridgeApplication.current().protocol_version:
-            raise ValueError(
-                f"Unsupported UI bridge protocol version: {request.bridge_protocol_version}"
-            )
-        UiBridgeApplication.current().endpoint_application.compatibility_with(
-            request.application
-        ).require_match()
-
-    @staticmethod
-    def _operation(operation_name: str) -> type[UiBridgeOperation]:
-        try:
-            return UiBridgeOperation.for_name(operation_name)
-        except KeyError as exc:
-            raise UiBridgeUnsupportedOperationError(operation_name) from exc
-
-    def _validate_auth(
-        self,
-        request: UiBridgeRequestEnvelope,
-        operation: type[UiBridgeOperation],
-    ) -> None:
-        if operation.requires_auth and request.auth_token != self._auth_token:
-            raise PermissionError("UI bridge auth token is missing or invalid.")
-
-    @staticmethod
-    def _result_payload(result) -> JsonObject:
-        payload = to_jsonable(result)
-        if not isinstance(payload, dict):
-            raise TypeError(
-                f"UI bridge operation result must serialize to a JSON object, "
-                f"got {type(payload).__name__}"
-            )
-        return payload
-
-    @staticmethod
-    def _response_payload(response: UiBridgeResponseEnvelope) -> JsonObject:
-        payload = to_jsonable(response)
-        if not isinstance(payload, dict):
-            raise TypeError("UI bridge response envelope did not serialize to a JSON object.")
-        return payload
-
-    def _error_response(
-        self,
-        payload: JsonObject,
-        exception: Exception,
-    ) -> UiBridgeResponseEnvelope:
-        return UiBridgeResponseEnvelope(
-            schema_version=SCHEMA_VERSION,
-            bridge_protocol_version=UiBridgeApplication.current().protocol_version,
-            application=UiBridgeApplication.current().endpoint_application,
-            request_id=self._request_id_from_payload(payload),
-            ok=False,
-            payload={},
-            errors=(self._agent_error(exception),),
-        )
-
-    @staticmethod
-    def _request_id_from_payload(payload: JsonObject) -> str:
-        request_id = payload.get("request_id")
-        if isinstance(request_id, str) and request_id:
-            return request_id
-        return "unknown"
-
-    @staticmethod
-    def _agent_error(exception: Exception) -> AgentError:
-        return UiBridgeRequestExceptionClassifier.agent_error(exception)
-
-
 class UiBridgeControlServer:
     """Background ZMQ REP server exposing one UiAgentBridgeService."""
 
@@ -512,11 +398,6 @@ class UiBridgeControlServer:
                     descriptor_file_path=str(descriptor_file_path),
                 )
             )
-            dispatcher = UiBridgeRequestDispatcher(
-                self._bridge,
-                auth_token=self._auth_token,
-                binding_supplier=lambda: self.binding,
-            )
             poller = zmq.Poller()
             poller.register(socket, zmq.POLLIN)
             poller.register(browser_control_socket, zmq.POLLIN)
@@ -527,7 +408,7 @@ class UiBridgeControlServer:
                     request_payload = socket.recv_json()
                     if not isinstance(request_payload, dict):
                         request_payload = {}
-                    socket.send_json(dispatcher.dispatch(request_payload))
+                    socket.send_json(self._dispatch_request(request_payload))
                 if browser_control_socket in events:
                     browser_control_socket.send(
                         self._browser_control_response_payload(
@@ -547,6 +428,58 @@ class UiBridgeControlServer:
                 connection.transport_endpoint(self._transport_config).cleanup(
                     self._transport_config
                 )
+
+    def _dispatch_request(self, payload: JsonObject) -> JsonObject:
+        try:
+            request = dataclass_from_mapping(UiBridgeRequestEnvelope, payload)
+            if request.schema_version != SCHEMA_VERSION:
+                raise ValueError(f"Unsupported agent schema version: {request.schema_version}")
+            if request.bridge_protocol_version != UiBridgeApplication.current().protocol_version:
+                raise ValueError(
+                    f"Unsupported UI bridge protocol version: {request.bridge_protocol_version}"
+                )
+            UiBridgeApplication.current().endpoint_application.compatibility_with(
+                request.application
+            ).require_match()
+            try:
+                operation = UiBridgeOperation.for_name(request.operation)
+            except KeyError as exc:
+                raise UiBridgeUnsupportedOperationError(request.operation) from exc
+            if operation.requires_auth and request.auth_token != self._auth_token:
+                raise PermissionError("UI bridge auth token is missing or invalid.")
+            result = operation.as_served(
+                self._bridge.invoke(operation, operation.decode_request(request.payload)),
+                self.binding,
+            )
+            result_payload = to_jsonable(result)
+            if not isinstance(result_payload, dict):
+                raise TypeError(
+                    f"UI bridge operation result must serialize to a JSON object, "
+                    f"got {type(result_payload).__name__}"
+                )
+            response = UiBridgeResponseEnvelope(
+                schema_version=SCHEMA_VERSION,
+                bridge_protocol_version=UiBridgeApplication.current().protocol_version,
+                application=UiBridgeApplication.current().endpoint_application,
+                request_id=request.request_id,
+                ok=True,
+                payload=result_payload,
+            )
+        except Exception as exc:
+            request_id = payload.get("request_id")
+            response = UiBridgeResponseEnvelope(
+                schema_version=SCHEMA_VERSION,
+                bridge_protocol_version=UiBridgeApplication.current().protocol_version,
+                application=UiBridgeApplication.current().endpoint_application,
+                request_id=request_id if isinstance(request_id, str) and request_id else "unknown",
+                ok=False,
+                payload={},
+                errors=(UiBridgeRequestExceptionClassifier.agent_error(exc),),
+            )
+        response_payload = to_jsonable(response)
+        if not isinstance(response_payload, dict):
+            raise TypeError("UI bridge response envelope did not serialize to a JSON object.")
+        return response_payload
 
     def _requested_endpoint(self) -> TransportEndpoint | None:
         requested_connection = self._config
