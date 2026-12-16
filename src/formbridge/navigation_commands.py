@@ -79,24 +79,26 @@ class CursorRight(HorizontalCursorCommand):
         return node.action_cursor_right()
 
 
-
-
-
-
-class CursorUp(VerticalCursorCommand):
+class UpNavigation(NavigationCommand):
     declared_key = UpKey()
-    keys = ("up",)
 
     def apply(self, node):
         return node.action_cursor_up()
 
 
-class CursorDown(VerticalCursorCommand):
+class DownNavigation(NavigationCommand):
     declared_key = DownKey()
-    keys = ("down",)
 
     def apply(self, node):
         return node.action_cursor_down()
+
+
+class CursorUp(UpNavigation, VerticalCursorCommand):
+    keys = ("up",)
+
+
+class CursorDown(DownNavigation, VerticalCursorCommand):
+    keys = ("down",)
 
 
 class ListCommand(NavigationCommand):
@@ -118,22 +120,22 @@ class ActivateSelection(SelectionCommand):
     keys = ("space",)
 
 
-
-
-
-
-class First(ListCommand):
-    keys = ("home",)
-
+class FirstNavigation(NavigationCommand):
     def apply(self, node):
         return node.action_first()
 
 
-class Last(ListCommand):
-    keys = ("end",)
-
+class LastNavigation(NavigationCommand):
     def apply(self, node):
         return node.action_last()
+
+
+class First(FirstNavigation, ListCommand):
+    keys = ("home",)
+
+
+class Last(LastNavigation, ListCommand):
+    keys = ("end",)
 
 
 class ScrollCommand(NavigationCommand):
