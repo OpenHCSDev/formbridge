@@ -945,11 +945,12 @@ class UiAgentBridgeService(UiBridgeOperationServer):
         request: UiObjectStateFieldMutationRequest,
     ) -> UiObjectStateFieldMutationResult:
         def run(operation: UiBridgeOperationRef) -> UiObjectStateFieldMutationResult:
-            from formbridge.bridge.object_state import ObjectStateFieldMutationService
+            from formbridge.bridge.object_state import mutate_object_state_field
 
-            result = ObjectStateFieldMutationService(
+            result = mutate_object_state_field(
+                request,
                 before_mutation=self._object_state_mutation_authorizer,
-            ).mutate(request)
+            )
             return replace(
                 result,
                 receipt=replace(

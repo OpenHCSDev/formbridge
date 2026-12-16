@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from objectstate import DottedFieldPath
 from python_introspect import JsonValue, project_dataclass
 
 from formbridge.bridge.dto import (
     SemanticFields,
     UiObjectStateFieldListQuery,
     UiObjectStateFieldListResult,
-    UiObjectStateFieldPathIndex,
     UiObjectStateFieldProjection,
     UiObjectStateFieldScopeProjection,
     UiObjectStateFieldSummary,
@@ -39,8 +39,16 @@ def project_object_state_fields(
             continue
         if scope.field_page and scope.field_page.truncated:
             source_truncated = True
-        field_index = UiObjectStateFieldPathIndex(tuple(scope.fields))
-        container_field_paths = field_index.container_field_paths
+        field_paths = tuple(field.address.field_path for field in scope.fields)
+        container_field_paths = frozenset(
+            fp
+            for fp in field_paths
+            if any(
+                DottedFieldPath(fp).contains_path(other_path)
+                for other_path in field_paths
+                if other_path != fp
+            )
+        )
         fields: list[UiObjectStateFieldProjection] = []
         for field in scope.fields:
             field_path = field.address.field_path

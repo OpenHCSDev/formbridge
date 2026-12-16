@@ -345,111 +345,104 @@ def object_state_for_agent_scope_id(scope_id: str) -> ObjectState | None:
     return None
 
 
-class ObjectStateFieldMutationService:
+def _field_mutation_summary(
+    state: ObjectState,
+    request: UiObjectStateFieldMutationRequest,
+) -> UiObjectStateFieldSummary:
+    return ObjectStateFieldSemanticProjection.of(
+        state,
+        request.field_path,
+    ).to_field_summary(include_values=request.include_field_values)
+
+
+def _converted_field_value(
+    state: ObjectState,
+    request: UiObjectStateFieldMutationRequest,
+) -> object:
+    declaration = state.parameter_structure.declarations[request.field_path]
+    return ParameterFormService().convert_value_to_type(
+        request.value,
+        declaration.param_type,
+        declaration.name,
+    )
+
+
+def _field_mutation_error_result(
+    request: UiObjectStateFieldMutationRequest,
+    error: AgentError,
+    *,
+    before: UiObjectStateFieldSummary | None = None,
+) -> UiObjectStateFieldMutationResult:
+    return UiObjectStateFieldMutationResult(
+        schema_version=SCHEMA_VERSION,
+        address=UiSemanticAddress(
+            object_state_scope_id=request.object_state_scope_id,
+            field_path=request.field_path,
+            window_id=request.window_id,
+        ),
+        mutated=False,
+        reset=request.reset,
+        receipt=UiMutationReceipt.rejected_for(request.request_token),
+        before=before,
+        errors=(error,),
+    )
+
+
+def mutate_object_state_field(
+    request: UiObjectStateFieldMutationRequest,
+    *,
+    before_mutation: Callable[[str], None] | None = None,
+) -> UiObjectStateFieldMutationResult:
     """Mutate one ObjectState field through ObjectState's own update/reset API."""
-
-    def __init__(
-        self,
-        before_mutation: Callable[[str], None] | None = None,
-    ) -> None:
-        self._before_mutation = before_mutation
-
-    def mutate(
-        self,
-        request: UiObjectStateFieldMutationRequest,
-    ) -> UiObjectStateFieldMutationResult:
-        state = object_state_for_agent_scope_id(request.object_state_scope_id)
-        if state is None:
-            return self._error_result(
-                request,
-                AgentError(
-                    code="ui_object_state_scope_not_found",
-                    message=(
-                        "ObjectState scope is not registered in the running UI: "
-                        f"{request.object_state_scope_id!r}"
-                    ),
+    state = object_state_for_agent_scope_id(request.object_state_scope_id)
+    if state is None:
+        return _field_mutation_error_result(
+            request,
+            AgentError(
+                code="ui_object_state_scope_not_found",
+                message=(
+                    "ObjectState scope is not registered in the running UI: "
+                    f"{request.object_state_scope_id!r}"
                 ),
-            )
-        if request.field_path not in state.parameters:
-            return self._error_result(
-                request,
-                AgentError(
-                    code="ui_object_state_field_not_found",
-                    message=(
-                        f"ObjectState field is not registered on this scope: {request.field_path!r}"
-                    ),
+            ),
+        )
+    if request.field_path not in state.parameters:
+        return _field_mutation_error_result(
+            request,
+            AgentError(
+                code="ui_object_state_field_not_found",
+                message=(
+                    f"ObjectState field is not registered on this scope: {request.field_path!r}"
                 ),
-            )
-
-        before = self._field_summary(state, request)
-        try:
-            if self._before_mutation is not None:
-                self._before_mutation(request.object_state_scope_id)
-            if request.reset:
-                state.reset_parameter(request.field_path)
-            else:
-                state.update_parameter(
-                    request.field_path,
-                    self._converted_value(state, request),
-                )
-            after = self._field_summary(state, request)
-            return UiObjectStateFieldMutationResult(
-                schema_version=SCHEMA_VERSION,
-                address=after.address,
-                mutated=True,
-                reset=request.reset,
-                receipt=UiMutationReceipt.accepted_for(request.request_token),
-                before=before,
-                after=after,
-            )
-        except Exception as exc:
-            return self._error_result(
-                request,
-                AgentError.from_exception("ui_object_state_field_mutation_failed", exc),
-                before=before,
-            )
-
-    @staticmethod
-    def _field_summary(
-        state: ObjectState,
-        request: UiObjectStateFieldMutationRequest,
-    ) -> UiObjectStateFieldSummary:
-        return ObjectStateFieldSemanticProjection.of(
-            state,
-            request.field_path,
-        ).to_field_summary(include_values=request.include_field_values)
-
-    @staticmethod
-    def _converted_value(
-        state: ObjectState,
-        request: UiObjectStateFieldMutationRequest,
-    ) -> object:
-        declaration = state.parameter_structure.declarations[request.field_path]
-        return ParameterFormService().convert_value_to_type(
-            request.value,
-            declaration.param_type,
-            declaration.name,
+            ),
         )
 
-    @staticmethod
-    def _error_result(
-        request: UiObjectStateFieldMutationRequest,
-        error: AgentError,
-        *,
-        before: UiObjectStateFieldSummary | None = None,
-    ) -> UiObjectStateFieldMutationResult:
+    before = _field_mutation_summary(state, request)
+    try:
+        if before_mutation is not None:
+            before_mutation(request.object_state_scope_id)
+        if request.reset:
+            state.reset_parameter(request.field_path)
+        else:
+            state.update_parameter(
+                request.field_path,
+                _converted_field_value(state, request),
+            )
+        after = _field_mutation_summary(state, request)
         return UiObjectStateFieldMutationResult(
             schema_version=SCHEMA_VERSION,
-            address=UiSemanticAddress(
-                object_state_scope_id=request.object_state_scope_id,
-                field_path=request.field_path,
-                window_id=request.window_id,
-            ),
-            mutated=False,
+            address=after.address,
+            mutated=True,
             reset=request.reset,
-            receipt=UiMutationReceipt.rejected_for(request.request_token),
+            receipt=UiMutationReceipt.accepted_for(request.request_token),
             before=before,
-            errors=(error,),
+            after=after,
+        )
+    except Exception as exc:
+        return _field_mutation_error_result(
+            request,
+            AgentError.from_exception("ui_object_state_field_mutation_failed", exc),
+            before=before,
         )
 
 

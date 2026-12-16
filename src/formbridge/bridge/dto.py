@@ -10,7 +10,6 @@ from math import isfinite
 from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 from metaclass_registry import AutoRegisterMeta
-from objectstate import DottedFieldPath
 from python_introspect import (
     JsonObject,
     JsonValue,
@@ -1333,8 +1332,8 @@ class UiObjectStateValuePreview:
 
 
 @dataclass(frozen=True, kw_only=True)
-class UiObjectStateFieldValuePreviewCarrier:
-    """Shared raw/resolved value previews for ObjectState-aware UI DTOs."""
+class UiObjectStateFieldSemanticCarrier:
+    """Shared ObjectState field semantics projected into agent-facing DTOs."""
 
     raw_value_is_none: bool = False
     resolved_value_is_none: bool = False
@@ -1358,12 +1357,6 @@ class UiObjectStateFieldValuePreviewCarrier:
             )
         },
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class UiObjectStateFieldSemanticCarrier(UiObjectStateFieldValuePreviewCarrier):
-    """Shared ObjectState field semantics projected into agent-facing DTOs."""
-
     dirty: bool = False
     signature_diff: bool = False
     last_changed: bool = False
@@ -1670,26 +1663,6 @@ class UiObjectStateFieldSummary(UiObjectStateFieldSemanticCarrier):
     raw_value_type: str
     resolved_value_type: str | None
     parameter_description: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class UiObjectStateFieldPathIndex:
-    """Field-path relationship index for ObjectState field projections."""
-
-    fields: tuple[UiObjectStateFieldSummary, ...]
-
-    @property
-    def container_field_paths(self) -> frozenset[str]:
-        field_paths = tuple(field.address.field_path for field in self.fields)
-        return frozenset(
-            field_path
-            for field_path in field_paths
-            if any(
-                DottedFieldPath(field_path).contains_path(other_path)
-                for other_path in field_paths
-                if other_path != field_path
-            )
-        )
 
 
 @dataclass(frozen=True, slots=True)

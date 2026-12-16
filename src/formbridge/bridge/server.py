@@ -48,8 +48,8 @@ from formbridge.bridge.dto import (
 )
 from formbridge.bridge.in_process import UiAgentBridgeService
 from formbridge.bridge.service import (
-    UiBridgeDescriptorDirectories,
     UiBridgeOperation,
+    default_ui_bridge_descriptor_dir,
 )
 from formbridge.connection import EndpointConnectionSpec
 from formbridge.contracts import SCHEMA_VERSION, AgentError
@@ -112,7 +112,7 @@ class UiBridgeServerConfig(EndpointConnectionSpec):
     def descriptor_directory_or_default(self) -> Path:
         if self.descriptor_directory_path is not None:
             return AgentRuntimePlatform.resolved_path(self.descriptor_directory_path)
-        return UiBridgeDescriptorDirectories.default_descriptor_dir()
+        return default_ui_bridge_descriptor_dir()
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +215,16 @@ class UiBridgeRequestExceptionClassifier(metaclass=AutoRegisterMeta):
         return None
 
 
+    DEFAULT_ERROR_CODE: ClassVar[str] = "ui_bridge_request_failed"
+
+    @classmethod
+    def agent_error(cls, exception: Exception) -> AgentError:
+        classifier = cls.classifier_for_exception(exception)
+        if classifier is not None:
+            return AgentError.from_exception(classifier.error_code, exception)
+        return AgentError.from_exception(cls.DEFAULT_ERROR_CODE, exception)
+
+
 class UiBridgePermissionErrorClassifier(UiBridgeRequestExceptionClassifier):
     exception_type = PermissionError
     error_code = "ui_bridge_auth_failed"
@@ -228,19 +238,6 @@ class UiBridgeUnsupportedOperationErrorClassifier(UiBridgeRequestExceptionClassi
 class UiBridgeValueErrorClassifier(UiBridgeRequestExceptionClassifier):
     exception_type = ValueError
     error_code = "invalid_ui_bridge_request"
-
-
-class UiBridgeRequestErrors:
-    """Classify request-dispatch exceptions into agent-facing error codes."""
-
-    DEFAULT_ERROR_CODE = "ui_bridge_request_failed"
-
-    @classmethod
-    def agent_error(cls, exception: Exception) -> AgentError:
-        classifier = UiBridgeRequestExceptionClassifier.classifier_for_exception(exception)
-        if classifier is not None:
-            return AgentError.from_exception(classifier.error_code, exception)
-        return AgentError.from_exception(cls.DEFAULT_ERROR_CODE, exception)
 
 
 class UiBridgeRequestDispatcher:
@@ -353,7 +350,7 @@ class UiBridgeRequestDispatcher:
 
     @staticmethod
     def _agent_error(exception: Exception) -> AgentError:
-        return UiBridgeRequestErrors.agent_error(exception)
+        return UiBridgeRequestExceptionClassifier.agent_error(exception)
 
 
 class UiBridgeControlServer:
