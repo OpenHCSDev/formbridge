@@ -438,7 +438,7 @@ class UiBridgeListDocumentsOperation(UiBridgeRequestlessOperation, UiCodeDocumen
 
     @classmethod
     def failed(cls, request, errors):
-        return UiCodeDocumentCatalog(SCHEMA_VERSION, documents=(), errors=errors)
+        return UiCodeDocumentCatalog(schema_version=SCHEMA_VERSION, documents=(), errors=errors)
 
 
 class UiBridgeListStateSurfacesOperation(UiBridgeRequestlessOperation, UiStateSurfaceOperation):
@@ -447,7 +447,7 @@ class UiBridgeListStateSurfacesOperation(UiBridgeRequestlessOperation, UiStateSu
 
     @classmethod
     def failed(cls, request, errors):
-        return UiStateSurfaceCatalog(SCHEMA_VERSION, surfaces=(), errors=errors)
+        return UiStateSurfaceCatalog(schema_version=SCHEMA_VERSION, surfaces=(), errors=errors)
 
 
 class UiBridgeListActionsOperation(UiBridgeRequestlessOperation, UiActionOperation):
@@ -456,7 +456,7 @@ class UiBridgeListActionsOperation(UiBridgeRequestlessOperation, UiActionOperati
 
     @classmethod
     def failed(cls, request, errors):
-        return UiActionCatalog(SCHEMA_VERSION, actions=(), errors=errors)
+        return UiActionCatalog(schema_version=SCHEMA_VERSION, actions=(), errors=errors)
 
 
 class UiBridgeListWindowsOperation(UiBridgeRequestlessOperation, UiWindowOperation):
@@ -954,7 +954,7 @@ class UiBridgeListBranchesOperation(UiBridgeRequestlessOperation, UiObjectStateB
 
     @classmethod
     def failed(cls, request, errors):
-        return UiBranchCatalog(SCHEMA_VERSION, current_branch="", branches=(), errors=errors)
+        return UiBranchCatalog(schema_version=SCHEMA_VERSION, current_branch="", branches=(), errors=errors)
 
 
 class UiBridgeSwitchBranchOperation(UiObjectStateRestoreOperation, UiObjectStateBranchOperation):

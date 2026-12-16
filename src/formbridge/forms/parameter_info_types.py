@@ -153,17 +153,10 @@ class MemberFamilyInfo(DirectDataclassInfo):
         return None
 
 
-@dataclass
-class OptionalInfo(ParameterInfo):
-    """A nullable value; nullability is independent of its member's shape."""
-
-    @staticmethod
-    def matches(param_type: type) -> bool:
-        return optional_member_type(param_type) is not None
 
 
 @dataclass
-class OptionalDataclassInfo(OptionalInfo, DirectDataclassInfo):
+class OptionalDataclassInfo(DirectDataclassInfo):
     """A nullable dataclass composes both declarations through C3 MRO."""
 
     @staticmethod
