@@ -203,7 +203,7 @@ class UiBridgeOperationTracker(UiLiveOverviewContributorABC):
     ) -> UiBridgeOperationRef:
         """Project one typed completion through its registered declaration owner."""
         operation = self.get(operation_id)
-        contract = UiBridgeOperation.for_name(operation.identity.operation_name)
+        contract = UiBridgeOperation.for_name(operation.identity.route.operation_name)
         if not isinstance(result, contract.result_type):
             raise TypeError(
                 f"{contract.require_name()} requires {contract.result_type.__qualname__}."
@@ -219,7 +219,7 @@ class UiBridgeOperationTracker(UiLiveOverviewContributorABC):
 
     def fail_exception(self, operation_id: str, error: Exception) -> UiBridgeOperationRef:
         operation = self.get(operation_id)
-        contract = UiBridgeOperation.for_name(operation.identity.operation_name)
+        contract = UiBridgeOperation.for_name(operation.identity.route.operation_name)
         return self.complete(
             operation_id,
             status=OperationFailed,
@@ -237,11 +237,8 @@ class UiBridgeOperationTracker(UiLiveOverviewContributorABC):
         operation = self.start(contract.require_name(), target_id)
         try:
             result = invoke(partial(self.complete_result, operation.identity.operation_id))
-            if (
-                result.errors
-                and self.get(operation.identity.operation_id).completed_at_unix is None
-            ):
-                self.complete_result(operation.identity.operation_id, result)
+            if result.errors:
+                self.get(operation.identity.operation_id).for_operation_id_observe(result, self, operation)
         except Exception as exc:
             self.fail_exception(operation.identity.operation_id, exc)
             raise
@@ -308,7 +305,7 @@ class UiBridgeOperationTracker(UiLiveOverviewContributorABC):
                 ),
                 items=tuple(
                     UiLiveOverviewItem(
-                        label=operation.identity.operation_name,
+                        label=operation.identity.route.operation_name,
                         status=operation.status,
                         detail=self._operation_detail(operation),
                         severity=self._operation_severity(operation),
@@ -338,9 +335,7 @@ class UiBridgeOperationTracker(UiLiveOverviewContributorABC):
     @staticmethod
     def _operation_detail(operation: UiBridgeOperationRef) -> str:
         route = operation.identity.route
-        if route.target_id is None:
-            return operation.identity.operation_id
-        return f"{route.target_id} ({operation.identity.operation_id})"
+        return route.for_route_operation_detail(operation)
 
 
 class UiObjectStateSnapshotProvider(UiBridgeSnapshotProviderABC):
@@ -857,22 +852,33 @@ class UiAgentBridgeService:
             )
         )
 
+    def _collect_provider_catalog(
+        self,
+        providers: tuple,
+        extract_items: Callable,
+    ) -> tuple[tuple, tuple[AgentError, ...], tuple[AgentWarning, ...]]:
+        items: list = []
+        errors: list[AgentError] = []
+        warnings: list[AgentWarning] = []
+        for provider in providers:
+            provider_catalog = provider.catalog()
+            items.extend(extract_items(provider_catalog))
+            errors.extend(provider_catalog.errors)
+            warnings.extend(provider_catalog.warnings)
+        return tuple(items), tuple(errors), tuple(warnings)
+
     @serves(UiBridgeListActionsOperation)
     def list_actions(self) -> UiActionCatalog:
         def catalog() -> UiActionCatalog:
-            actions = []
-            errors = []
-            warnings = []
-            for provider in self._registry.action_providers():
-                provider_catalog = provider.catalog()
-                actions.extend(provider_catalog.actions)
-                errors.extend(provider_catalog.errors)
-                warnings.extend(provider_catalog.warnings)
+            actions, errors, warnings = self._collect_provider_catalog(
+                self._registry.action_providers(),
+                lambda c: c.actions,
+            )
             return UiActionCatalog(
                 schema_version=SCHEMA_VERSION,
-                actions=tuple(actions),
-                errors=tuple(errors),
-                warnings=tuple(warnings),
+                actions=actions,
+                errors=errors,
+                warnings=warnings,
             )
 
         return self._dispatcher.call(catalog)
@@ -880,19 +886,15 @@ class UiAgentBridgeService:
     @serves(UiBridgeListWindowsOperation)
     def list_windows(self) -> UiWindowCatalog:
         def catalog() -> UiWindowCatalog:
-            windows = []
-            errors = []
-            warnings = []
-            for provider in self._registry.window_providers():
-                provider_catalog = provider.catalog()
-                windows.extend(provider_catalog.windows)
-                errors.extend(provider_catalog.errors)
-                warnings.extend(provider_catalog.warnings)
+            windows, errors, warnings = self._collect_provider_catalog(
+                self._registry.window_providers(),
+                lambda c: c.windows,
+            )
             return UiWindowCatalog(
                 schema_version=SCHEMA_VERSION,
-                windows=tuple(windows),
-                errors=tuple(errors),
-                warnings=tuple(warnings),
+                windows=windows,
+                errors=errors,
+                warnings=warnings,
             )
 
         return self._dispatcher.call(catalog)
@@ -1220,11 +1222,11 @@ class UiAgentBridgeService:
         request: UiCodeDocumentApplyRequest,
         error: AgentError,
     ) -> UiCodeDocumentApplyResult:
-        return UiCodeDocumentApplyResult(
+        return project_dataclass(
+            UiCodeDocumentApplyResult,
+            request,
             schema_version=SCHEMA_VERSION,
-            document_id=request.document_id,
             applied=False,
-            base_revision_token=request.base_revision_token,
             receipt=UiMutationReceipt.rejected_for(request.request_token),
             errors=(error,),
         )
@@ -1252,11 +1254,10 @@ class UiAgentBridgeService:
         request: UiWidgetActionInvokeRequest,
         error: AgentError,
     ) -> UiWidgetActionInvokeResult:
-        return UiWidgetActionInvokeResult(
+        return project_dataclass(
+            UiWidgetActionInvokeResult,
+            request,
             schema_version=SCHEMA_VERSION,
-            window_id=request.window_id,
-            path_id=request.path_id,
-            action_kind=request.action_kind,
             invoked=False,
             receipt=UiMutationReceipt.rejected_for(request.request_token),
             errors=(error,),

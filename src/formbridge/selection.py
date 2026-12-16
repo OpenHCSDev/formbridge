@@ -3,33 +3,41 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Self, cast
 
 from metaclass_registry import AutoRegisterMeta
 
 
-class SelectionScope(ABC, metaclass=AutoRegisterMeta):
+class NamedAutoRegisterFamily(ABC):
+    """Auto-registered closed family whose members declare a wire/CLI ``name``."""
+
+    __registry_key__ = "name"
+    __skip_if_no_key__ = True
+    __registry__: ClassVar[Mapping[str, type[NamedAutoRegisterFamily]]]
+
+    name: ClassVar[str | None] = None
+    named_label: ClassVar[str] = "member"
+
+    @classmethod
+    def named(cls, name: str) -> type[Self]:
+        member = cls.__registry__.get(name)
+        if member is None:
+            raise ValueError(
+                f"Unknown {cls.named_label} {name!r}; expected one of "
+                f"{tuple(cls.__registry__)!r}."
+            )
+        return cast(type[Self], member)
+
+
+class SelectionScope(NamedAutoRegisterFamily, metaclass=AutoRegisterMeta):
     """Whether a view or document covers the selected items or all of them.
 
     ``name`` is the scope's spelling on the wire and in CLI choices.
     """
 
-    __registry_key__ = "name"
-    __skip_if_no_key__ = True
-
-    name: ClassVar[str | None] = None
-
-    @staticmethod
-    def named(name: str) -> type[SelectionScope]:
-        scope = SelectionScope.__registry__.get(name)
-        if scope is None:
-            raise ValueError(
-                f"Unknown selection mode {name!r}; expected one of "
-                f"{tuple(SelectionScope.__registry__)!r}."
-            )
-        return scope
+    named_label = "selection mode"
 
     @staticmethod
     @abstractmethod

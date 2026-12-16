@@ -113,6 +113,12 @@ class UiBridgeServerConfig(EndpointConnectionSpec):
             return AgentRuntimePlatform.resolved_path(self.descriptor_directory_path)
         return default_ui_bridge_descriptor_dir()
 
+    def for_requested_connection_requested_endpoint(self) -> TransportEndpoint | None:
+        """Handle requested_connection presence for UiBridgeControlServer._requested_endpoint."""
+        if self.port is None:
+            return None
+        return TransportEndpoint(host=self.host, port=self.port, transport_mode=resolve_transport_mode(self.transport_mode))
+
 
 @dataclass(frozen=True, slots=True)
 class UiBridgeServerBinding(UiBridgeConnectionSpec):
@@ -141,15 +147,7 @@ class UiBridgeServerBinding(UiBridgeConnectionSpec):
         descriptor_file_path: Path,
         auth_token: str,
     ) -> UiBridgeServerBinding:
-        if connection.port is None:
-            raise ValueError("UI bridge binding requires a resolved data port.")
-        return project_dataclass(
-            cls,
-            connection,
-            auth_token=auth_token,
-            descriptor_file_path=str(descriptor_file_path),
-            bridge_instance_id=bridge_instance_id,
-        )
+        return connection.for_connection_from_runtime(cls, auth_token, bridge_instance_id, descriptor_file_path)
 
     @property
     def connection(self) -> EndpointConnectionSpec:
@@ -483,13 +481,7 @@ class UiBridgeControlServer:
 
     def _requested_endpoint(self) -> TransportEndpoint | None:
         requested_connection = self._config
-        if requested_connection.port is None:
-            return None
-        return TransportEndpoint(
-            host=requested_connection.host,
-            port=requested_connection.port,
-            transport_mode=resolve_transport_mode(requested_connection.transport_mode),
-        )
+        return requested_connection.for_requested_connection_requested_endpoint()
 
     def _require_available_endpoint(self, endpoint: TransportEndpoint) -> None:
         endpoint.cleanup_stale_addresses(self._transport_config)

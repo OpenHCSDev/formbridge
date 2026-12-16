@@ -28,11 +28,6 @@ class EndpointObservation(EndpointPortProviderABC, ABC):
 
     @property
     @abstractmethod
-    def port(self) -> int:
-        """Observed endpoint port."""
-
-    @property
-    @abstractmethod
     def status(self) -> EndpointStartupStatus:
         """Lifecycle status derived from this observation."""
 

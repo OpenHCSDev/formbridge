@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 
 from python_introspect import (
     JsonObject,
@@ -93,6 +94,12 @@ class EndpointConnectionSpec(AgentDataclassCliRequest):
             transport_mode=self.transport_endpoint(config).transport_mode,
         )
 
+    def for_connection_from_runtime(self, owner, auth_token: str, bridge_instance_id: str, descriptor_file_path: Path):
+        """Handle connection presence for UiBridgeServerBinding.from_runtime."""
+        if self.port is None:
+            raise ValueError('UI bridge binding requires a resolved data port.')
+        return project_dataclass(owner, self, auth_token=auth_token, descriptor_file_path=str(descriptor_file_path), bridge_instance_id=bridge_instance_id)
+
 
 @dataclass(frozen=True, kw_only=True)
 class EndpointConnectionFields:
@@ -100,14 +107,3 @@ class EndpointConnectionFields:
 
     connection: EndpointConnectionSpec = field(default_factory=EndpointConnectionSpec)
 
-    @property
-    def host(self) -> str:
-        return self.connection.host
-
-    @property
-    def port(self) -> int | None:
-        return self.connection.port
-
-    @property
-    def transport_mode(self) -> TransportMode | None:
-        return self.connection.transport_mode

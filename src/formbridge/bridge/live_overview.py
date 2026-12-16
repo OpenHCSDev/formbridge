@@ -6,7 +6,7 @@ import hashlib
 from dataclasses import replace
 
 from objectstate.object_state import ObjectStateRegistry
-from python_introspect import to_jsonable
+from python_introspect import project_dataclass, to_jsonable
 
 from formbridge.bridge.contracts import (
     UiBridgeSnapshotProviderABC,
@@ -59,20 +59,29 @@ class UiLiveOverviewStateSurfaceProvider(UiStateSurfaceProviderABC):
             total_scope_count=1,
         )
 
+    def _build_state(
+        self,
+        *,
+        sections: tuple[UiLiveOverviewSection, ...],
+        errors: tuple[AgentError, ...] = (),
+    ) -> UiLiveOverviewState:
+        return UiLiveOverviewState(
+            schema_version=SCHEMA_VERSION,
+            summary=self.summary(),
+            object_state_token=ObjectStateRegistry.get_token(),
+            sections=sections,
+            selected_scope_ids=(),
+            current_revision_token=self._snapshot_provider.revision_token(
+                self.identity.revision_key
+            ),
+            current_snapshot=self._snapshot_provider.current_snapshot(),
+            errors=errors,
+        )
+
     def read(self, request: UiStateSurfaceRequest) -> UiStateSurfaceDocument:
         selection_mode = request.resolved_selection_mode(AllItems)
         try:
-            state = UiLiveOverviewState(
-                schema_version=SCHEMA_VERSION,
-                summary=self.summary(),
-                object_state_token=ObjectStateRegistry.get_token(),
-                sections=self._sections(),
-                selected_scope_ids=(),
-                current_revision_token=self._snapshot_provider.revision_token(
-                    self.identity.revision_key
-                ),
-                current_snapshot=self._snapshot_provider.current_snapshot(),
-            )
+            state = self._build_state(sections=self._sections())
         except Exception as exc:
             return self._state_error(
                 request,
@@ -123,10 +132,7 @@ class UiLiveOverviewStateSurfaceProvider(UiStateSurfaceProviderABC):
         selection_mode: str,
     ) -> str:
         parts = (
-            self.identity.revision_key,
-            str(state.object_state_token),
-            self._snapshot_provider.current_branch_head_snapshot_id(),
-            str(ObjectStateRegistry.get_current_snapshot_index()),
+            state.current_revision_token,
             selection_mode,
             state.sections,
         )
@@ -138,18 +144,7 @@ class UiLiveOverviewStateSurfaceProvider(UiStateSurfaceProviderABC):
         errors: tuple[AgentError, ...],
     ) -> UiStateSurfaceDocument:
         selection_mode = request.resolved_selection_mode(AllItems)
-        state = UiLiveOverviewState(
-            schema_version=SCHEMA_VERSION,
-            summary=self.summary(),
-            object_state_token=ObjectStateRegistry.get_token(),
-            sections=(),
-            selected_scope_ids=(),
-            current_revision_token=self._snapshot_provider.revision_token(
-                self.identity.revision_key
-            ),
-            current_snapshot=self._snapshot_provider.current_snapshot(),
-            errors=errors,
-        )
+        state = self._build_state(sections=(), errors=errors)
         return self._document_from_state(state, selection_mode=selection_mode)
 
     def _document_from_state(
@@ -161,16 +156,10 @@ class UiLiveOverviewStateSurfaceProvider(UiStateSurfaceProviderABC):
         payload = to_jsonable(state)
         if not isinstance(payload, dict):
             raise TypeError("Live overview payload did not serialize to an object.")
-        return UiStateSurfaceDocument(
-            schema_version=state.schema_version,
-            summary=state.summary,
+        return project_dataclass(
+            UiStateSurfaceDocument,
+            state,
             payload_schema=self._declaration.payload_schema,
             payload=payload,
-            current_revision_token=state.current_revision_token,
-            current_snapshot=state.current_snapshot,
             selection_mode=selection_mode,
-            selected_scope_ids=state.selected_scope_ids,
-            unchanged=state.unchanged,
-            warnings=state.warnings,
-            errors=state.errors,
         )

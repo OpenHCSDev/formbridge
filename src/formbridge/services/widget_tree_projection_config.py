@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass
 from typing import Any, TypeAlias
 
+from python_introspect import project_dataclass
+
 DEFAULT_MAXIMUM_WIDGET_TEXT_LENGTH = 4096
 DEFAULT_MAXIMUM_ITEM_MODEL_NODES = 512
 DEFAULT_TEXT_TRUNCATION_SUFFIX = "...<truncated>"
@@ -156,10 +158,9 @@ class WidgetTreeProjectionControls:
         maximum_depth: int | None = None,
         maximum_nodes: int | None = None,
     ) -> WidgetTreeProjectionPolicy:
-        return WidgetTreeProjectionPolicy(
-            maximum_text_length=self.maximum_text_length,
-            maximum_item_model_nodes=self.maximum_item_model_nodes,
-            truncation_suffix=self.truncation_suffix,
+        return project_dataclass(
+            WidgetTreeProjectionPolicy,
+            self,
             maximum_depth=maximum_depth,
             maximum_nodes=maximum_nodes,
         )

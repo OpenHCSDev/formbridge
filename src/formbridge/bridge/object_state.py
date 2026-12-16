@@ -266,15 +266,12 @@ def _field_mutation_error_result(
     *,
     before: UiObjectStateFieldSummary | None = None,
 ) -> UiObjectStateFieldMutationResult:
-    return UiObjectStateFieldMutationResult(
+    return project_dataclass(
+        UiObjectStateFieldMutationResult,
+        request,
         schema_version=SCHEMA_VERSION,
-        address=UiSemanticAddress(
-            object_state_scope_id=request.object_state_scope_id,
-            field_path=request.field_path,
-            window_id=request.window_id,
-        ),
+        address=project_dataclass(UiSemanticAddress, request),
         mutated=False,
-        reset=request.reset,
         receipt=UiMutationReceipt.rejected_for(request.request_token),
         before=before,
         errors=(error,),

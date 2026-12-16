@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import ClassVar, Self
 
+from python_introspect import project_dataclass
+
 from formbridge.bridge.dto import (
     ActionAccepted,
     ActionRejected,
@@ -55,15 +57,6 @@ from formbridge.bridge.identities import (
 from formbridge.contracts import SCHEMA_VERSION, AgentError, AgentWarning
 
 
-class UiBridgeRegistryKeyMixin:
-    """Shared AutoRegisterMeta registry-key declaration for UI bridge families."""
-
-    __registry_key__ = "registry_key"
-    __skip_if_no_key__ = True
-
-    registry_key: ClassVar[str | None] = None
-
-
 @dataclass(frozen=True, slots=True)
 class UiLiveOverviewContributorIdentity:
     """Stable identity for one live-overview contribution source."""
@@ -72,23 +65,20 @@ class UiLiveOverviewContributorIdentity:
     title: str
 
 
-class UiLiveOverviewContributorABC(ABC):
+class UiLiveOverviewWidget:
+    """Nominal widget capability for UI-owned live overview contributions."""
+
+    def overview_sections(self) -> tuple[UiLiveOverviewSection, ...]:
+        return ()
+
+
+class UiLiveOverviewContributorABC(UiLiveOverviewWidget, ABC):
     """Nominal capability for providers that contribute to the live overview."""
 
     @property
     @abstractmethod
     def overview_identity(self) -> UiLiveOverviewContributorIdentity:
         raise NotImplementedError
-
-    def overview_sections(self) -> tuple[UiLiveOverviewSection, ...]:
-        return ()
-
-
-class UiLiveOverviewWidget:
-    """Nominal widget capability for UI-owned live overview contributions."""
-
-    def overview_sections(self) -> tuple[UiLiveOverviewSection, ...]:
-        return ()
 
 
 class UiCodeDocumentProviderABC(ABC):
@@ -403,11 +393,11 @@ class SnapshotBackedUiCodeDocumentProviderABC(UiCodeDocumentProviderABC):
         request: UiCodeDocumentApplyRequest,
         errors: tuple[AgentError, ...],
     ) -> UiCodeDocumentApplyResult:
-        return UiCodeDocumentApplyResult(
+        return project_dataclass(
+            UiCodeDocumentApplyResult,
+            request,
             schema_version=SCHEMA_VERSION,
-            document_id=request.document_id,
             applied=False,
-            base_revision_token=request.base_revision_token,
             receipt=UiMutationReceipt.rejected_for(request.request_token),
             current_revision_token=self._current_revision_token_for_apply_result(request),
             current_snapshot=self._current_snapshot_for_apply_result(),
@@ -419,11 +409,11 @@ class SnapshotBackedUiCodeDocumentProviderABC(UiCodeDocumentProviderABC):
         request: UiCodeDocumentApplyRequest,
     ) -> UiCodeDocumentApplyResult:
         current_revision = self._current_revision_token_for_apply_result(request)
-        return UiCodeDocumentApplyResult(
+        return project_dataclass(
+            UiCodeDocumentApplyResult,
+            request,
             schema_version=SCHEMA_VERSION,
-            document_id=request.document_id,
             applied=False,
-            base_revision_token=request.base_revision_token,
             receipt=UiMutationReceipt.accepted_for(request.request_token),
             outcome="unchanged",
             new_revision_token=current_revision,
@@ -435,18 +425,12 @@ class SnapshotBackedUiCodeDocumentProviderABC(UiCodeDocumentProviderABC):
         self,
         request: UiCodeDocumentApplyRequest,
     ) -> str | None:
-        try:
-            return self._snapshot_provider.revision_token(
-                self.revision_key_for_document_id(request.document_id)
-            )
-        except Exception:
-            return None
+        return self._snapshot_provider.revision_token(
+            self.revision_key_for_document_id(request.document_id)
+        )
 
     def _current_snapshot_for_apply_result(self) -> UiSnapshotRef | None:
-        try:
-            return self._snapshot_provider.current_snapshot()
-        except Exception:
-            return None
+        return self._snapshot_provider.current_snapshot()
 
 
 @dataclass(frozen=True, slots=True)

@@ -104,7 +104,7 @@ from formbridge.bridge.dto import (
 )
 from formbridge.contracts import SCHEMA_VERSION, AgentError
 from formbridge.runtime_platform import AgentRuntimePlatform
-from formbridge.selection import AllItems, SelectedItems
+from formbridge.selection import AllItems, NamedAutoRegisterFamily, SelectedItems
 
 DEFAULT_UI_BRIDGE_CONNECTION_SPEC = UiBridgeConnectionSpec()
 DEFAULT_UI_BRIDGE_TIMEOUT_MS = DEFAULT_UI_BRIDGE_CONNECTION_SPEC.timeout_ms
@@ -129,7 +129,7 @@ class UiBridgeOutputPathPolicy(ABC):
         """The resolved directory; raises ``UiBridgeRequestRejectedError`` when not allowed."""
 
 
-class UiBridgeOperation(ABC, metaclass=AutoRegisterMeta):
+class UiBridgeOperation(NamedAutoRegisterFamily, metaclass=AutoRegisterMeta):
     """One running-UI operation: its request, result and failure answer.
 
     The class is the operation. Gateways, ``UiBridgeService`` and the MCP
@@ -138,10 +138,8 @@ class UiBridgeOperation(ABC, metaclass=AutoRegisterMeta):
     registered under it; operations without one are composed on the client.
     """
 
-    __registry_key__ = "name"
-    __skip_if_no_key__ = True
-
-    name: ClassVar[str | None] = None
+    named_label = "UI bridge operation"
+    __registry__: ClassVar[dict[str, type[UiBridgeOperation]]]
     request_type: ClassVar[type]
     result_type: ClassVar[type]
     bridge_feature: ClassVar[str | None] = None
@@ -1185,10 +1183,16 @@ class UiBridgeDescriptorReadResult:
     def ok(self) -> bool:
         return self.descriptor is not None and not self.errors
 
-    def public_summary_for(self, status: str) -> UiBridgeDescriptorSummary | None:
+    def valid_descriptor(self) -> UiBridgeDescriptorFile | None:
         if not self.ok or self.descriptor is None:
             return None
-        return self.descriptor.public_summary(status)
+        return self.descriptor
+
+    def public_summary_for(self, status: str) -> UiBridgeDescriptorSummary | None:
+        descriptor = self.valid_descriptor()
+        if descriptor is None:
+            return None
+        return descriptor.public_summary(status)
 
 
 @dataclass(slots=True)
@@ -1386,7 +1390,8 @@ def _resolve_explicit_descriptor_file(
     connection: UiBridgeConnectionSpec,
 ) -> UiBridgeConnectionResolution:
     result = _read_bridge_descriptor(path)
-    if not result.ok or result.descriptor is None:
+    descriptor = result.valid_descriptor()
+    if descriptor is None:
         return UiBridgeConnectionResolution.from_connection(
             replace(connection, descriptor_file_path=str(result.path)),
             descriptor=UiBridgeDescriptorResolution(
@@ -1394,7 +1399,7 @@ def _resolve_explicit_descriptor_file(
             ),
             errors=result.errors,
         )
-    return _connection_from_descriptor(result.descriptor, connection, "ok")
+    return _connection_from_descriptor(descriptor, connection, "ok")
 
 
 def _resolve_descriptor_instance(
