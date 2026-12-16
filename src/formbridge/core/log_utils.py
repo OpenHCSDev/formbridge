@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum, nonmember
 from pathlib import Path
 
+from formbridge.protocols.form_config import get_form_config
 from zmqruntime.execution.logs import ExecutionWorkerLogIdentity
 from zmqruntime.messages import ProcessIdentity
 
@@ -61,7 +62,6 @@ class LogType(StrEnum):
 
 def _get_log_dir() -> Path:
     """Return configured log directory or default."""
-    from formbridge.protocols.form_config import get_form_config
 
     config = get_form_config()
     if config.log_dir:
@@ -71,7 +71,6 @@ def _get_log_dir() -> Path:
 
 def _get_log_prefixes() -> list[str]:
     """Return configured log prefixes or default."""
-    from formbridge.protocols.form_config import get_form_config
 
     config = get_form_config()
     return config.log_prefixes or ["formbridge_"]
@@ -87,7 +86,6 @@ def _match_prefixed(file_name: str, suffix: str) -> str | None:
 
 def get_current_log_file_path() -> str:
     """Get the current log file path from the logging system."""
-    from formbridge.protocols.form_config import get_form_config
 
     try:
         # Get the root logger and find the FileHandler

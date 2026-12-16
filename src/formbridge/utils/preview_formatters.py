@@ -1,7 +1,7 @@
 """Generic preview formatting helpers."""
 
 from collections.abc import Callable, Collection, Mapping, MutableSequence, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, is_dataclass
 from enum import Enum, StrEnum
 from functools import singledispatch
 from types import FunctionType, MethodType
@@ -162,3 +162,16 @@ class PreviewFieldFormatRequest:
     def field_name(self) -> str:
         """Return the leaf field name declared by ``field_owner``."""
         return DottedFieldPath(self.field_path).field_name
+
+    def for_request_format_field(self, owner) -> str | None:
+        """Handle request presence for ManagerPreviewFieldFormatter.format_field."""
+        if self.value is None:
+            return None
+        if is_dataclass(self.value) and (not isinstance(self.value, type)):
+            return owner._format_dataclass_value(self)
+        formatted = self.value_formatter(self.value)
+        if formatted is None:
+            return None
+        abbreviation = resolve_field_abbreviation(self.field_owner, self.field_name)
+        abbrev = abbreviation.abbreviation if abbreviation is not None else self.field_name
+        return f'{abbrev}:{formatted}'

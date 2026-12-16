@@ -9,10 +9,10 @@ from typing import Any
 
 from metaclass_registry import AutoRegisterMeta
 
-from formbridge.bridge.contracts import UiBridgeRegistryKeyMixin
+from formbridge.contracts import RegistryKeyMixin
 
 
-class SelectionPayloadProjection(UiBridgeRegistryKeyMixin, ABC, metaclass=AutoRegisterMeta):
+class SelectionPayloadProjection(RegistryKeyMixin, ABC, metaclass=AutoRegisterMeta):
     """Projects the payload emitted by a manager selection change."""
 
     @abstractmethod

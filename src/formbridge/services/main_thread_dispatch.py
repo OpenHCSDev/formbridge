@@ -86,6 +86,15 @@ class DispatchedCall(Generic[ResultT]):
         self.done.set()
         self._retire(self)
 
+    def for_call_call(self):
+        """Handle call presence for MainThreadDispatcher.call."""
+        if self.error is not None:
+            raise self.error
+        return cast(ResultT, self.result)
+
+    def handle_run_until(self) -> None:
+        self.run()
+
 
 class MainThreadDispatcher(ABC):
     """Own every callable queued onto the owner thread.
@@ -149,9 +158,7 @@ class MainThreadDispatcher(ABC):
             if call.cancel(timeout):
                 raise timeout
             call.done.wait()
-        if call.error is not None:
-            raise call.error
-        return cast(ResultT, call.result)
+        return call.for_call_call()
 
     @staticmethod
     def _dispatch_timeout_error() -> MainThreadDispatchTimeoutError:
@@ -196,6 +203,10 @@ class MainThreadDispatcher(ABC):
 class _Wake:
     """Queue item that ends one ``run_until`` wait when its future completes."""
 
+    def handle_run_until(self) -> None:
+        """Dispatch behavior for run_until."""
+        pass
+
 
 class QueuedMainThreadDispatcher(MainThreadDispatcher):
     """Dispatch onto the thread that built this dispatcher, drained by ``run_until``.
@@ -229,5 +240,4 @@ class QueuedMainThreadDispatcher(MainThreadDispatcher):
             item = self._queue.get()
             if item is wake:
                 return
-            if isinstance(item, DispatchedCall):
-                item.run()
+            item.handle_run_until()

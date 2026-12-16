@@ -7,16 +7,14 @@ feedback display and painting. The bodies here are moved from Toad's
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from collections.abc import Iterable
 from enum import Enum
-from typing import ClassVar, Self
+from typing import Self
 
 from formbridge.forms.declared_fields import (
     DeclaredField,
     DeclaredViews,
-    Multiline,
-    OptionalMemberField,
     declarations,
 )
 from formbridge.forms.ui_utils import format_enum_display

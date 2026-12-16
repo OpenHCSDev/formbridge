@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, fields
 from functools import cache, cached_property, wraps
-from typing import Self, cast, get_type_hints
+from typing import ClassVar, Self, cast, get_type_hints
 
 from python_introspect import (
     JsonObject,
@@ -18,6 +18,15 @@ from python_introspect import (
 
 SCHEMA_VERSION = "formbridge.v1"
 """Schema of every formbridge result envelope."""
+
+
+class RegistryKeyMixin:
+    """Shared AutoRegisterMeta registry-key declaration for keyed families."""
+
+    __registry_key__ = "registry_key"
+    __skip_if_no_key__ = True
+
+    registry_key: ClassVar[str | None] = None
 AGENT_PARAMETER_DESCRIPTION_METADATA_KEY = "agent_parameter_description"
 AGENT_PARAMETER_PRODUCER_OUTPUT_CONTRACT_METADATA_KEY = "agent_parameter_producer_output_contract"
 AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY = "agent_request_factory_excluded"
@@ -40,22 +49,6 @@ visibility unchanged) declares those parameter defaults here.
 
 
 @dataclass(frozen=True, slots=True)
-class AgentCliArgumentSpec:
-    """CLI argument shape declared by agent request DTOs."""
-
-    field_name: str
-    flags: tuple[str, ...] = ()
-    positional: bool = False
-    nargs: str | int | None = None
-    action: str | type[argparse.Action] | None = None
-    help: str | None = None
-
-
-AGENT_CLI_ARGUMENT_METADATA_KEY = "agent_cli_argument"
-"""Field metadata holding a :class:`CliArgument`: how one field is spelled on the CLI."""
-
-
-@dataclass(frozen=True, slots=True)
 class CliArgument:
     """The CLI spelling of one request field, declared on the field itself."""
 
@@ -74,6 +67,17 @@ class CliArgument:
             action=self.action,
             help=self.help,
         )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AgentCliArgumentSpec(CliArgument):
+    """CLI argument shape declared by agent request DTOs."""
+
+    field_name: str
+
+
+AGENT_CLI_ARGUMENT_METADATA_KEY = "agent_cli_argument"
+"""Field metadata holding a :class:`CliArgument`: how one field is spelled on the CLI."""
 
 
 class AgentCliRequest(ABC):
@@ -359,10 +363,7 @@ class AgentWarning:
 
 
 @dataclass(frozen=True, slots=True)
-class AgentError:
-    code: str
-    message: str
-    hint: str | None = None
+class AgentError(AgentWarning):
     exception_type: str | None = None
     path: str | None = None
 

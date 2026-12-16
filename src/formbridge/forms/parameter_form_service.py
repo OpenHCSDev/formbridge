@@ -76,6 +76,10 @@ class ParameterAnalysisInput:
     description: ParameterDescriptionByPath | ParameterDescriptionProvider | None = None
     parent_obj_type: type | None = None
 
+    def for_analysis_analyze_nested_parameter(self, info: ParameterInfo, unwrapped_type, owner):
+        """Handle analysis presence for ParameterFormService.analyze_nested_parameter."""
+        return info.name if self.parent_obj_type is None else owner.resolve_declared_field_path(self.parent_obj_type, info.name, unwrapped_type)
+
 
 @dataclass
 class FormStructure:
@@ -222,8 +226,7 @@ class ParameterFormService:
     def analyze_nested_parameter(self, info: ParameterInfo, analysis: ParameterAnalysisInput) -> FormStructure:
         """Build the nested presentation requested by the admitted kind."""
         unwrapped_type = self._unwrap_optional_dataclass_type(info.type)
-        nested_field_id = (info.name if analysis.parent_obj_type is None else
-                           self.resolve_declared_field_path(analysis.parent_obj_type, info.name, unwrapped_type))
+        nested_field_id = (analysis.for_analysis_analyze_nested_parameter(info, unwrapped_type, self))
         return self._analyze_nested_dataclass(
             info.name, info.type, info.current_value, nested_field_id, analysis.parent_obj_type,
         )
@@ -444,7 +447,7 @@ class ParameterFormService:
                     candidate_type,
                     param_name,
                 )
-            except Exception as exc:
+            except (TypeError, ValueError) as exc:
                 last_error = exc
                 continue
             if converted is not _NO_CONVERSION:
@@ -475,7 +478,7 @@ class ParameterFormService:
 
         try:
             type_hints = get_type_hints(dataclass_type, include_extras=True)
-        except Exception:
+        except (NameError, TypeError):
             type_hints = {}
 
         kwargs = {}

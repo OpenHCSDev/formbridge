@@ -10,9 +10,10 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import ClassVar, Generic, TypeVar
+from typing import Generic, TypeVar
 
 import psutil
+from formbridge.contracts import RegistryKeyMixin
 from metaclass_registry import AutoRegisterMeta
 from python_introspect import validate_annotated_dataclass
 from zmqruntime.config import PositiveFloat
@@ -98,12 +99,8 @@ class GpuTemperatureSampling(Enum):
         return self._projector(temperature)
 
 
-class BackgroundPollerABC(ABC, metaclass=AutoRegisterMeta):
+class BackgroundPollerABC(RegistryKeyMixin, ABC, metaclass=AutoRegisterMeta):
     """Template owning shared cadence and thread lifecycle for metric pollers."""
-
-    __registry_key__ = "registry_key"
-    __skip_if_no_key__ = True
-    registry_key: ClassVar[str | None] = None
 
     def __init__(self, *, cadence: PollingCadence, thread_name: str) -> None:
         self.cadence = cadence

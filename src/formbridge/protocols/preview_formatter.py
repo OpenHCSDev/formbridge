@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from typing import TypeAlias
 
+from formbridge.utils.preview_formatters import canonical_declaration_mro
+
 # Type alias for formatter functions
 # Takes (config_instance, field_name) -> formatted_string
 PreviewFormatter: TypeAlias = Callable[[object, str], str | None]
@@ -57,7 +59,6 @@ class PreviewFormatterRegistry:
         Returns:
             Formatter function if registered, None otherwise
         """
-        from formbridge.utils.preview_formatters import canonical_declaration_mro
 
         for declaration_type in canonical_declaration_mro(config_type):
             formatter = cls._formatters.get(declaration_type)

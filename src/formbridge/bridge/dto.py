@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -41,6 +41,7 @@ from formbridge.contracts import (
 )
 from formbridge.selection import (
     AllItems,
+    NamedAutoRegisterFamily,
     SelectedItems,
     SelectedScopeIdsArgument,
     SelectedScopeIdsCarrier,
@@ -73,7 +74,7 @@ class UiLiveOverviewSeverity(StrEnum):
     ERROR = "error"
 
 
-class UiBridgeOperationStatus(ABC, metaclass=AutoRegisterMeta):
+class UiBridgeOperationStatus(NamedAutoRegisterFamily, metaclass=AutoRegisterMeta):
     """State of one bridge operation; each state is a subclass.
 
     ``name`` is the state's spelling in ``UiBridgeOperationRef.status``. A
@@ -81,21 +82,9 @@ class UiBridgeOperationStatus(ABC, metaclass=AutoRegisterMeta):
     an error, and selects the caller's failed output.
     """
 
-    __registry_key__ = "name"
-    __skip_if_no_key__ = True
-
-    name: ClassVar[str | None] = None
+    named_label = "UI bridge operation status"
     is_terminal: ClassVar[bool] = True
     live_overview_severity: ClassVar[str] = UiLiveOverviewSeverity.ERROR.value
-
-    @staticmethod
-    def named(name: str) -> type[UiBridgeOperationStatus]:
-        """Return the state spelled ``name``; ``ValueError`` when unknown."""
-
-        status = UiBridgeOperationStatus.__registry__.get(name)
-        if status is None:
-            raise ValueError(f"Unknown UI bridge operation status {name!r}.")
-        return status
 
     @classmethod
     def select_completion(
@@ -266,26 +255,13 @@ class UiObjectStateScopeVisibility:
         return cls()
 
 
-class UiObjectStateFieldFilter(ABC, metaclass=AutoRegisterMeta):
+class UiObjectStateFieldFilter(NamedAutoRegisterFamily, metaclass=AutoRegisterMeta):
     """Agent-facing filter over existing ObjectState field semantics.
 
     Each filter is a subclass; ``name`` is its spelling in tool arguments.
     """
 
-    __registry_key__ = "name"
-    __skip_if_no_key__ = True
-
-    name: ClassVar[str | None] = None
-
-    @staticmethod
-    def named(name: str) -> type[UiObjectStateFieldFilter]:
-        field_filter = UiObjectStateFieldFilter.__registry__.get(name)
-        if field_filter is None:
-            raise ValueError(
-                f"Unsupported ObjectState field filter {name!r}; expected one of "
-                f"{tuple(UiObjectStateFieldFilter.__registry__)!r}."
-            )
-        return field_filter
+    named_label = "ObjectState field filter"
 
     @classmethod
     @abstractmethod
@@ -564,16 +540,22 @@ class UiBranchRef:
     is_current: bool
 
 
-@dataclass(frozen=True, slots=True)
-class UiCodeDocumentSummary(UiWidgetIdentity):
+@dataclass(frozen=True, kw_only=True)
+class UiWidgetSurfaceSummary(UiWidgetIdentity):
+    """Shared widget-owned surface summary metadata."""
+
     schema_version: str
-    identity: UiCodeDocumentIdentity
     title: str
     readable: bool
-    writable: bool
     supported_selection_modes: tuple[str, ...] = ()
     current_selection_count: int = 0
     total_scope_count: int = 0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiCodeDocumentSummary(UiWidgetSurfaceSummary):
+    identity: UiCodeDocumentIdentity
+    writable: bool
 
     @property
     def document_id(self) -> str:
@@ -585,15 +567,9 @@ class UiCodeDocumentCatalog(AgentResultEnvelope):
     documents: tuple[UiCodeDocumentSummary, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class UiStateSurfaceSummary(UiWidgetIdentity):
-    schema_version: str
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiStateSurfaceSummary(UiWidgetSurfaceSummary):
     identity: UiStateSurfaceIdentity
-    title: str
-    readable: bool
-    supported_selection_modes: tuple[str, ...] = ()
-    current_selection_count: int = 0
-    total_scope_count: int = 0
 
     @property
     def surface_id(self) -> str:
@@ -763,13 +739,10 @@ class UiStateSurfaceDocument(
     payload: JsonObject
 
 
-class UiActionInvocationStatus(ABC, metaclass=AutoRegisterMeta):
+class UiActionInvocationStatus(NamedAutoRegisterFamily, metaclass=AutoRegisterMeta):
     """Whether the UI took a requested action; ``name`` is its wire spelling."""
 
-    __registry_key__ = "name"
-    __skip_if_no_key__ = True
-
-    name: ClassVar[str | None] = None
+    named_label = "UI action invocation status"
     accepted: ClassVar[bool] = False
 
 
@@ -912,9 +885,8 @@ class UiActionSummary(SelectionModeCarrier):
                 hint=self.selection_bound_hint(request),
             )
         if (
-            request.observed_selection_revision_token is not None
-            and self.selection_revision_token is not None
-            and request.observed_selection_revision_token != self.selection_revision_token
+            self.selection_revision_token is not None
+            and request.conflicts_with_selection_revision(self.selection_revision_token)
         ):
             return AgentError(
                 code="stale_ui_action_revision",
@@ -987,6 +959,12 @@ class UiActionInvokeRequest(
             AGENT_PARAMETER_PRODUCER_OUTPUT_CONTRACT_METADATA_KEY: UiActionCatalog,
         },
     )
+
+    def conflicts_with_selection_revision(self, current_token: str) -> bool:
+        return (
+            self.observed_selection_revision_token is not None
+            and self.observed_selection_revision_token != current_token
+        )
 
     @classmethod
     def from_fields(
@@ -1638,17 +1616,23 @@ class UiObjectStateFieldProvenance:
     source_field_path: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class UiObjectStateFieldSummary(UiObjectStateFieldSemanticCarrier):
-    """Field-level ObjectState semantics and bounded raw/resolved values."""
+@dataclass(frozen=True, kw_only=True)
+class UiObjectStateFieldMetadataCarrier(UiObjectStateFieldSemanticCarrier):
+    """Shared ObjectState field metadata for summaries and compact projections."""
 
-    schema_version: str
-    address: UiSemanticAddress
     field_name: str
     container_path: str
     object_state_path_type: str
     raw_value_type: str
     resolved_value_type: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiObjectStateFieldSummary(UiObjectStateFieldMetadataCarrier):
+    """Field-level ObjectState semantics and bounded raw/resolved values."""
+
+    schema_version: str
+    address: UiSemanticAddress
     parameter_description: str | None = None
 
 
@@ -1795,16 +1779,22 @@ class UiObjectStateFieldMutationResult(AgentResultEnvelope):
     current_snapshot: UiSnapshotRef | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class UiObjectStateScopeSummary:
-    schema_version: str
-    identity: UiObjectStateScopeIdentity
+@dataclass(frozen=True, kw_only=True)
+class UiObjectStateScopeMetrics:
+    """Shared ObjectState scope dirty/default-override counts and flags."""
+
     object_type: str
-    parameter_count: int
     dirty_field_count: int
     signature_diff_field_count: int
     has_unsaved_changes: bool = False
     has_default_overrides: bool = False
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiObjectStateScopeSummary(UiObjectStateScopeMetrics):
+    schema_version: str
+    identity: UiObjectStateScopeIdentity
+    parameter_count: int
     dirty_marker: str = "*"
     signature_diff_marker: str = "_"
     last_changed_field: str | None = None
@@ -1913,28 +1903,18 @@ class UiObjectStateScopeListRequest(
         }
 
 
-@dataclass(frozen=True, slots=True)
-class UiObjectStateFieldProjection(UiObjectStateFieldSemanticCarrier):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiObjectStateFieldProjection(UiObjectStateFieldMetadataCarrier):
     """Compact ObjectState field row for agent-facing field-list queries."""
 
     field_path: str
-    field_name: str
-    container_path: str
-    object_state_path_type: str
-    raw_value_type: str
-    resolved_value_type: str | None
 
 
-@dataclass(frozen=True, slots=True)
-class UiObjectStateFieldScopeProjection:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiObjectStateFieldScopeProjection(UiObjectStateScopeMetrics):
     """Compact ObjectState scope row for field-list query results."""
 
     scope_id: str
-    object_type: str
-    dirty_field_count: int
-    signature_diff_field_count: int
-    has_unsaved_changes: bool
-    has_default_overrides: bool
     fields: tuple[UiObjectStateFieldProjection, ...]
 
 
@@ -2328,6 +2308,12 @@ class UiBridgeOperationRoute:
     request_id: str | None = None
     target_id: str | None = None
 
+    def for_route_operation_detail(self, operation: UiBridgeOperationRef) -> str:
+        """Handle route presence for UiBridgeOperationTracker._operation_detail."""
+        if self.target_id is None:
+            return operation.identity.operation_id
+        return f'{self.target_id} ({operation.identity.operation_id})'
+
 
 UNKNOWN_UI_BRIDGE_OPERATION_ROUTE = UiBridgeOperationRoute(
     operation_name=UI_BRIDGE_UNKNOWN_OPERATION,
@@ -2338,18 +2324,6 @@ UNKNOWN_UI_BRIDGE_OPERATION_ROUTE = UiBridgeOperationRoute(
 class UiBridgeOperationIdentity:
     operation_id: str
     route: UiBridgeOperationRoute
-
-    @property
-    def operation_name(self) -> str:
-        return self.route.operation_name
-
-    @property
-    def request_id(self) -> str | None:
-        return self.route.request_id
-
-    @property
-    def target_id(self) -> str | None:
-        return self.route.target_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -2413,6 +2387,11 @@ class UiBridgeOperationRef(AgentTimedStatusEnvelope):
             return UiWidgetActionInvocationOutcome(self.outcome)
         except ValueError:
             return None
+
+    def for_operation_id_observe(self, result, owner, operation) -> None:
+        """Handle self.get(operation.identity.operation_id) presence for UiBridgeOperationTracker.observe."""
+        if self.completed_at_unix is None:
+            owner.complete_result(operation.identity.operation_id, result)
 
 
 @dataclass(frozen=True, slots=True)

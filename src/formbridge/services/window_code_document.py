@@ -25,6 +25,16 @@ class WindowCodeDocument(Generic[DeclarationT]):
     mime_type: str = PYTHON_MIME_TYPE
     declaration_type: type[DeclarationT] | None = None
 
+    def for_current_source_is_current(self, source: str, provider) -> bool:
+        """Handle current presence for WindowCodeDocumentDriver.source_is_current."""
+        if self.declaration_type is None:
+            return self.source == source
+        try:
+            normalized = provider.normalize_source(source, declaration_type=self.declaration_type, clean_mode=True)
+        except (SyntaxError, TypeError, ValueError):
+            return self.source == source
+        return self.source == normalized
+
 
 class WindowCodeDocumentDriver(ABC, Generic[DeclarationT]):
     """Read/apply code-mode content for one WindowManager scope."""
@@ -51,17 +61,9 @@ class WindowCodeDocumentDriver(ABC, Generic[DeclarationT]):
         """Compare edited source through the nominal declaration normalizer."""
         current = current_document or self.read_document(clean=True)
         provider = get_codegen_provider()
-        if provider is None or current.declaration_type is None:
+        if provider is None:
             return current.source == source
-        try:
-            normalized = provider.normalize_source(
-                source,
-                declaration_type=current.declaration_type,
-                clean_mode=True,
-            )
-        except Exception:
-            return current.source == source
-        return current.source == normalized
+        return current.for_current_source_is_current(source, provider)
 
     @abstractmethod
     def read_document(self, clean: bool = True) -> WindowCodeDocument[DeclarationT]:

@@ -11,7 +11,6 @@ from metaclass_registry import AutoRegisterMeta, LazyDiscoveryDict, RegistryConf
 
 from formbridge.bridge.contracts import (
     UiActionProviderABC,
-    UiBridgeRegistryKeyMixin,
     UiBridgeSnapshotProviderABC,
     UiCodeDocumentProviderABC,
     UiLiveOverviewContributorABC,
@@ -19,6 +18,7 @@ from formbridge.bridge.contracts import (
     UiStateSurfaceProviderABC,
     UiWindowProviderABC,
 )
+from formbridge.contracts import RegistryKeyMixin
 
 UiBridgeProvider: TypeAlias = (
     UiCodeDocumentProviderABC
@@ -56,7 +56,7 @@ _UI_BRIDGE_PROVIDER_SET_REGISTRY = LazyDiscoveryDict(enable_cache=False)
 
 
 class UiBridgeProviderSetABC(
-    UiBridgeRegistryKeyMixin,
+    RegistryKeyMixin,
     ABC,
     metaclass=AutoRegisterMeta,
     registry_config=RegistryConfig(

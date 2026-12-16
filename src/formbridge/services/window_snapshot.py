@@ -67,16 +67,7 @@ def _no_frame(frame: FlashPaintFrame) -> bool:
 
 
 def _validate_render_observation(observation: WindowVisualObservation) -> None:
-    if observation.render_frame is None:
-        raise ValueError("Render-complete capture has no native completion receipt.")
-    frame = observation.render_frame
-    if (
-        frame.window_identity != observation.window_identity
-        or not observation.started_at_monotonic
-        <= frame.completed_at_monotonic
-        <= observation.completed_at_monotonic
-    ):
-        raise ValueError("Native completion receipt is outside this window observation.")
+    observation.for_observation_validate_render_observation()
 
 
 def _validate_visual_observation(observation: WindowVisualObservation) -> None:
@@ -171,6 +162,14 @@ class WindowVisualObservation:
     render_frame: WindowRenderFrame | None = None
     observation_budget_s: float | None = None
     operation_deadline: OperationDeadline | None = None
+
+    def for_observation_validate_render_observation(self) -> None:
+        """Handle observation presence for _validate_render_observation."""
+        if self.render_frame is None:
+            raise ValueError('Render-complete capture has no native completion receipt.')
+        frame = self.render_frame
+        if frame.window_identity != self.window_identity or not self.started_at_monotonic <= frame.completed_at_monotonic <= self.completed_at_monotonic:
+            raise ValueError('Native completion receipt is outside this window observation.')
 
 
 @dataclass(frozen=True, slots=True)
