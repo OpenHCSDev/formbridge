@@ -141,31 +141,27 @@ class ScopeTokenTarget(ABC):
     """Nominal role for objects that can participate in scope-token identity."""
 
 
-class ScopeTokenObjectStore:
-    """Persist scope tokens without exposing attribute probing to callers."""
+def _instance_attributes(obj: ScopeTokenTarget):
+    try:
+        return vars(obj)
+    except TypeError as exc:
+        raise TypeError(
+            "Scope-token targets must expose an instance attribute mapping."
+        ) from exc
 
-    @classmethod
-    def read(cls, obj: ScopeTokenTarget, attr_name: str) -> str | None:
-        attributes = cls._instance_attributes(obj)
-        if attributes is not None and attr_name in attributes:
-            token = attributes[attr_name]
-            if isinstance(token, str) and token:
-                return token
-        return None
 
-    @classmethod
-    def write(cls, obj: ScopeTokenTarget, attr_name: str, token: str) -> None:
-        attributes = cls._instance_attributes(obj)
-        attributes[attr_name] = token
+def _read_scope_token(obj: ScopeTokenTarget, attr_name: str) -> str | None:
+    attributes = _instance_attributes(obj)
+    if attributes is not None and attr_name in attributes:
+        token = attributes[attr_name]
+        if isinstance(token, str) and token:
+            return token
+    return None
 
-    @staticmethod
-    def _instance_attributes(obj: ScopeTokenTarget):
-        try:
-            return vars(obj)
-        except TypeError as exc:
-            raise TypeError(
-                "Scope-token targets must expose an instance attribute mapping."
-            ) from exc
+
+def _write_scope_token(obj: ScopeTokenTarget, attr_name: str, token: str) -> None:
+    attributes = _instance_attributes(obj)
+    attributes[attr_name] = token
 
 
 class ScopeTokenGenerator:
@@ -247,12 +243,12 @@ class ScopeTokenGenerator:
     @staticmethod
     def existing_token(obj: ScopeTokenTarget, attr_name: str) -> str | None:
         """Return an existing token from the configured storage attribute."""
-        return ScopeTokenObjectStore.read(obj, attr_name)
+        return _read_scope_token(obj, attr_name)
 
     def _attach(self, obj: ScopeTokenTarget | None, token: str) -> None:
         if obj is None or not self.attr_name:
             return
-        ScopeTokenObjectStore.write(obj, self.attr_name, token)
+        _write_scope_token(obj, self.attr_name, token)
 
     def _register_existing(self, token: str) -> None:
         if token in self._used_tokens:
@@ -359,13 +355,13 @@ class ScopeTokenService:
         live generator counter, used-token set or scope-ID cache. Ordinary
         later build/seed/adopt operations perform their explicit registration.
         """
-        ScopeTokenObjectStore.write(obj, cls.SCOPE_TOKEN_ATTRIBUTE, token)
+        _write_scope_token(obj, cls.SCOPE_TOKEN_ATTRIBUTE, token)
         return token
 
     @classmethod
     def object_token(cls, obj: ScopeTokenTarget) -> str | None:
         """Return an object's existing scope token without creating one."""
-        return ScopeTokenObjectStore.read(obj, cls.SCOPE_TOKEN_ATTRIBUTE)
+        return _read_scope_token(obj, cls.SCOPE_TOKEN_ATTRIBUTE)
 
     @classmethod
     def same_object_token(

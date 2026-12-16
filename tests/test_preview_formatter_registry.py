@@ -99,7 +99,7 @@ def test_field_consumers_group_name_and_convert_root_and_nested_addresses(monkey
     from python_introspect import UnifiedParameterAnalyzer
 
     from formbridge.bridge.dto import UiObjectStateFieldMutationRequest
-    from formbridge.bridge.object_state import ObjectStateFieldMutationService
+    from formbridge.bridge.object_state import _converted_field_value
     from formbridge.utils.preview_formatters import PreviewFieldFormatRequest
 
     from formbridge.strategies.preview_formatting import (
@@ -143,14 +143,14 @@ def test_field_consumers_group_name_and_convert_root_and_nested_addresses(monkey
         mutation = UiObjectStateFieldMutationRequest.from_fields(
             object_state_scope_id="scope", field_path=address, value="7"
         )
-        assert ObjectStateFieldMutationService._converted_value(state, mutation) == 7
+        assert _converted_field_value(state, mutation) == 7
 
     group_mutation = UiObjectStateFieldMutationRequest.from_fields(
         object_state_scope_id="scope", field_path="child", value={"value": 7}
     )
-    assert ObjectStateFieldMutationService._converted_value(state, group_mutation) == PreviewChild(7)
+    assert _converted_field_value(state, group_mutation) == PreviewChild(7)
     unknown = UiObjectStateFieldMutationRequest.from_fields(
         object_state_scope_id="scope", field_path="unknown", value="untyped"
     )
     with pytest.raises(KeyError, match="unknown"):
-        ObjectStateFieldMutationService._converted_value(state, unknown)
+        _converted_field_value(state, unknown)

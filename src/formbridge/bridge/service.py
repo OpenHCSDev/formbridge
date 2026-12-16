@@ -962,24 +962,21 @@ class UiBridgeSwitchBranchOperation(UiObjectStateRestoreOperation, UiObjectState
     request_type = UiBranchSwitchRequest
 
 
-class UiBridgeDescriptorDirectories:
+def ui_bridge_descriptor_dirs() -> tuple[Path, ...]:
     """Filesystem location policy for live UI bridge descriptors."""
+    application = UiBridgeApplication.current()
+    configured = environ.get(application.descriptor_directory_variable)
+    if configured:
+        return (AgentRuntimePlatform.resolved_path(configured),)
 
-    @staticmethod
-    def default_descriptor_dir() -> Path:
-        return UiBridgeDescriptorDirectories.descriptor_dirs()[0]
+    return AgentRuntimePlatform.current().application_runtime_dirs(
+        application.runtime_name,
+        "ui-bridge",
+    )
 
-    @classmethod
-    def descriptor_dirs(cls) -> tuple[Path, ...]:
-        application = UiBridgeApplication.current()
-        configured = environ.get(application.descriptor_directory_variable)
-        if configured:
-            return (AgentRuntimePlatform.resolved_path(configured),)
 
-        return AgentRuntimePlatform.current().application_runtime_dirs(
-            application.runtime_name,
-            "ui-bridge",
-        )
+def default_ui_bridge_descriptor_dir() -> Path:
+    return ui_bridge_descriptor_dirs()[0]
 
 
 class UiBridgeGatewayABC(ABC):
@@ -1020,9 +1017,7 @@ class UiBridgeGatewayUnavailableError(ConnectionError, UiBridgeGatewayErrorABC):
 
     @staticmethod
     def discovery_hint() -> str:
-        searched_dirs = ", ".join(
-            str(path) for path in UiBridgeDescriptorDirectories.descriptor_dirs()
-        )
+        searched_dirs = ", ".join(str(path) for path in ui_bridge_descriptor_dirs())
         return (
             "Pass descriptor_file_path, set OPENHCS_UI_BRIDGE_DESCRIPTOR, set "
             "OPENHCS_UI_BRIDGE_DESCRIPTOR_DIR, or restart the UI so its bridge "
@@ -1335,7 +1330,7 @@ def _read_descriptor_results() -> tuple[UiBridgeDescriptorReadResult, ...]:
         return (_read_bridge_descriptor(selected_path),)
 
     descriptor_paths: list[Path] = []
-    for directory in UiBridgeDescriptorDirectories.descriptor_dirs():
+    for directory in ui_bridge_descriptor_dirs():
         if directory.exists():
             descriptor_paths.extend(sorted(directory.glob("ui_bridge_*.json")))
     descriptor_paths.extend(_process_advertised_descriptor_paths())
@@ -1378,120 +1373,114 @@ def _descriptor_catalog() -> UiBridgeCatalog:
     )
 
 
-class UiBridgeDescriptorResolver:
-    """Resolve UI bridge descriptors without widening the general path policy."""
+def _connection_from_descriptor(
+    descriptor: UiBridgeDescriptorFile,
+    connection: UiBridgeConnectionSpec,
+    status: str,
+) -> UiBridgeConnectionResolution:
+    return UiBridgeConnectionResolution.from_connection(
+        descriptor.resolve_connection(connection),
+        descriptor=UiBridgeDescriptorResolution(
+            status=status,
+            summaries=(descriptor.public_summary(status),),
+        ),
+    )
 
-    def resolve(
-        self,
-        connection: UiBridgeConnectionSpec,
-    ) -> UiBridgeConnectionResolution:
-        if connection.descriptor_file_path is not None:
-            return self._resolve_explicit_file(
-                AgentRuntimePlatform.resolved_path(connection.descriptor_file_path),
-                connection,
-            )
 
-        selected_descriptor_path = _selected_descriptor_path()
-        if selected_descriptor_path is not None:
-            return self._resolve_explicit_file(selected_descriptor_path, connection)
+def _resolve_explicit_descriptor_file(
+    path: Path,
+    connection: UiBridgeConnectionSpec,
+) -> UiBridgeConnectionResolution:
+    result = _read_bridge_descriptor(path)
+    if not result.ok or result.descriptor is None:
+        return UiBridgeConnectionResolution.from_connection(
+            replace(connection, descriptor_file_path=str(result.path)),
+            descriptor=UiBridgeDescriptorResolution(
+                status="stale_ui_bridge_descriptor",
+            ),
+            errors=result.errors,
+        )
+    return _connection_from_descriptor(result.descriptor, connection, "ok")
 
-        if connection.bridge_instance_id is not None:
-            return self._resolve_instance(connection.bridge_instance_id, connection)
 
-        descriptors = _live_descriptors()
-        if not descriptors:
-            return UiBridgeConnectionResolution.from_connection(
-                UiBridgeConnectionSpec.from_fields(
-                    overlay_dataclass_from_environment(
-                        UiBridgeApplication.current().connection_environment()
-                    ),
-                    defaults=connection,
-                ),
-                descriptor=UiBridgeDescriptorResolution(),
-            )
-        if len(descriptors) == 1:
-            return self._connection_from_descriptor(descriptors[0], connection, "ok")
+def _resolve_descriptor_instance(
+    bridge_instance_id: str,
+    connection: UiBridgeConnectionSpec,
+) -> UiBridgeConnectionResolution:
+    live_descriptors = _live_descriptors()
+    matches = tuple(
+        descriptor
+        for descriptor in live_descriptors
+        if descriptor.bridge_instance_id == bridge_instance_id
+    )
+    if not matches:
         return UiBridgeConnectionResolution.from_connection(
             connection,
             descriptor=UiBridgeDescriptorResolution(
-                status="ambiguous_ui_bridge",
-                summaries=tuple(descriptor.public_summary("live") for descriptor in descriptors),
+                status="ui_bridge_descriptor_not_found",
+                summaries=tuple(
+                    descriptor.public_summary("live") for descriptor in live_descriptors
+                ),
             ),
             errors=(
                 AgentError(
-                    code="ambiguous_ui_bridge",
-                    message="Multiple running UI bridge descriptors were found.",
-                    hint="Provide descriptor_file_path or bridge_instance_id.",
+                    code="ui_bridge_descriptor_not_found",
+                    message=f"No live UI bridge descriptor matches {bridge_instance_id!r}.",
+                    hint=(
+                        "Use one of the returned descriptors' bridge_instance_id "
+                        "values, pass descriptor_file_path, or omit both when "
+                        "exactly one live bridge is available."
+                    ),
                 ),
             ),
         )
+    return _connection_from_descriptor(matches[0], connection, "ok")
 
-    def _resolve_explicit_file(
-        self,
-        path: Path,
-        connection: UiBridgeConnectionSpec,
-    ) -> UiBridgeConnectionResolution:
-        result = _read_bridge_descriptor(path)
-        if not result.ok or result.descriptor is None:
-            return UiBridgeConnectionResolution.from_connection(
-                replace(connection, descriptor_file_path=str(result.path)),
-                descriptor=UiBridgeDescriptorResolution(
-                    status="stale_ui_bridge_descriptor",
-                ),
-                errors=result.errors,
-            )
-        return self._connection_from_descriptor(result.descriptor, connection, "ok")
 
-    def _resolve_instance(
-        self,
-        bridge_instance_id: str,
-        connection: UiBridgeConnectionSpec,
-    ) -> UiBridgeConnectionResolution:
-        live_descriptors = _live_descriptors()
-        matches = tuple(
-            descriptor
-            for descriptor in live_descriptors
-            if descriptor.bridge_instance_id == bridge_instance_id
+def resolve_ui_bridge_connection(
+    connection: UiBridgeConnectionSpec,
+) -> UiBridgeConnectionResolution:
+    """Resolve UI bridge descriptors without widening the general path policy."""
+    if connection.descriptor_file_path is not None:
+        return _resolve_explicit_descriptor_file(
+            AgentRuntimePlatform.resolved_path(connection.descriptor_file_path),
+            connection,
         )
-        if not matches:
-            return UiBridgeConnectionResolution.from_connection(
-                connection,
-                descriptor=UiBridgeDescriptorResolution(
-                    status="ui_bridge_descriptor_not_found",
-                    summaries=tuple(
-                        descriptor.public_summary("live") for descriptor in live_descriptors
-                    ),
-                ),
-                errors=(
-                    AgentError(
-                        code="ui_bridge_descriptor_not_found",
-                        message=f"No live UI bridge descriptor matches {bridge_instance_id!r}.",
-                        hint=(
-                            "Use one of the returned descriptors' bridge_instance_id "
-                            "values, pass descriptor_file_path, or omit both when "
-                            "exactly one live bridge is available."
-                        ),
-                    ),
-                ),
-            )
-        return self._connection_from_descriptor(matches[0], connection, "ok")
 
-    def _connection_from_descriptor(
-        self,
-        descriptor: UiBridgeDescriptorFile,
-        connection: UiBridgeConnectionSpec,
-        status: str,
-    ) -> UiBridgeConnectionResolution:
+    selected_descriptor_path = _selected_descriptor_path()
+    if selected_descriptor_path is not None:
+        return _resolve_explicit_descriptor_file(selected_descriptor_path, connection)
+
+    if connection.bridge_instance_id is not None:
+        return _resolve_descriptor_instance(connection.bridge_instance_id, connection)
+
+    descriptors = _live_descriptors()
+    if not descriptors:
         return UiBridgeConnectionResolution.from_connection(
-            descriptor.resolve_connection(connection),
-            descriptor=UiBridgeDescriptorResolution(
-                status=status,
-                summaries=(descriptor.public_summary(status),),
+            UiBridgeConnectionSpec.from_fields(
+                overlay_dataclass_from_environment(
+                    UiBridgeApplication.current().connection_environment()
+                ),
+                defaults=connection,
             ),
+            descriptor=UiBridgeDescriptorResolution(),
         )
-
-
-DEFAULT_UI_BRIDGE_DESCRIPTOR_RESOLVER = UiBridgeDescriptorResolver()
+    if len(descriptors) == 1:
+        return _connection_from_descriptor(descriptors[0], connection, "ok")
+    return UiBridgeConnectionResolution.from_connection(
+        connection,
+        descriptor=UiBridgeDescriptorResolution(
+            status="ambiguous_ui_bridge",
+            summaries=tuple(descriptor.public_summary("live") for descriptor in descriptors),
+        ),
+        errors=(
+            AgentError(
+                code="ambiguous_ui_bridge",
+                message="Multiple running UI bridge descriptors were found.",
+                hint="Provide descriptor_file_path or bridge_instance_id.",
+            ),
+        ),
+    )
 
 
 class UiBridgeService:
@@ -1500,7 +1489,6 @@ class UiBridgeService:
     def __init__(
         self,
         gateway: UiBridgeGatewayABC | None = None,
-        descriptor_resolver: UiBridgeDescriptorResolver = DEFAULT_UI_BRIDGE_DESCRIPTOR_RESOLVER,
         path_policy: UiBridgeOutputPathPolicy | None = None,
     ) -> None:
         if gateway is None:
@@ -1508,7 +1496,6 @@ class UiBridgeService:
 
             gateway = ZMQUiBridgeGateway()
         self.gateway = gateway
-        self._descriptor_resolver = descriptor_resolver
         self.path_policy = path_policy or UiBridgeApplication.current().output_path_policy()
 
     def invoke(
@@ -1521,7 +1508,7 @@ class UiBridgeService:
         return operation.respond(self, connection, request)
 
     def resolve(self, connection: UiBridgeConnectionSpec) -> UiBridgeConnectionResolution:
-        return self._descriptor_resolver.resolve(connection)
+        return resolve_ui_bridge_connection(connection)
 
     def connection_from_args(
         self,

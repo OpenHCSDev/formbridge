@@ -66,29 +66,13 @@ class DataclassDocstringResolution:
     docstring: str | None
 
 
-@dataclass(frozen=True, slots=True)
-class ParameterDescriptionFormatter:
-    """Display formatter for compact parameter help prose."""
-
-    def strip_rst_directives(self, text: str) -> str:
-        """Remove inline RST directives that are not useful in a compact popup."""
-        text = re.sub(r"\s*\.\. image:: \{[^}]+\}", "", text)
-        text = re.sub(r"\s*\.\. _\w+:\s+\S+", "", text)
-        return text.strip()
-
-    def format_inline_list_markers(self, text: str) -> str:
-        """Give flattened CellProfiler list markers paragraph breaks."""
-        text = re.sub(r"\s+-\s+(\{[^}]+\}:)", r"\n\n- \1", text)
-        text = re.sub(r"\s+References\s+-\s+", "\n\nReferences\n\n- ", text)
-        text = text.replace(" NOTE ", "\n\nNOTE ")
-        return text.strip()
-
-    def format_body(self, text: str) -> str:
-        """Return display-ready body prose for parameter help."""
-        return self.format_inline_list_markers(self.strip_rst_directives(text))
-
-
-PARAMETER_DESCRIPTION_FORMATTER = ParameterDescriptionFormatter()
+def _format_parameter_description_body(text: str) -> str:
+    """Return display-ready body prose for parameter help."""
+    text = re.sub(r"\s*\.\. image:: \{[^}]+\}", "", text)
+    text = re.sub(r"\s*\.\. _\w+:\s+\S+", "", text)
+    text = re.sub(r"\s+-\s+(\{[^}]+\}:)", r"\n\n- \1", text.strip())
+    text = re.sub(r"\s+References\s+-\s+", "\n\nReferences\n\n- ", text)
+    return text.replace(" NOTE ", "\n\nNOTE ").strip()
 
 
 def dataclass_type_for_target(target: Callable | type | None) -> type | None:
@@ -384,7 +368,7 @@ def parameter_description_body(description: str) -> ParameterDescriptionBody:
     if not description.startswith(setting_prefix):
         return ParameterDescriptionBody(
             setting_name=None,
-            description=PARAMETER_DESCRIPTION_FORMATTER.format_body(description),
+            description=_format_parameter_description_body(description),
         )
 
     setting_start = len(setting_prefix)
@@ -392,7 +376,7 @@ def parameter_description_body(description: str) -> ParameterDescriptionBody:
     if setting_end < 0:
         return ParameterDescriptionBody(
             setting_name=None,
-            description=PARAMETER_DESCRIPTION_FORMATTER.format_body(description),
+            description=_format_parameter_description_body(description),
         )
 
     setting_name = description[setting_start:setting_end]
@@ -401,7 +385,7 @@ def parameter_description_body(description: str) -> ParameterDescriptionBody:
         remainder = remainder[1:].lstrip()
     return ParameterDescriptionBody(
         setting_name=setting_name,
-        description=PARAMETER_DESCRIPTION_FORMATTER.format_body(remainder),
+        description=_format_parameter_description_body(remainder),
     )
 
 
