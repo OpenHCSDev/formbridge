@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 from zmqruntime.process_launch import BackgroundProcessLaunchPolicy
 
+from formbridge.contracts import dataclass_from_mapping
+
 
 @dataclass(frozen=True, slots=True)
 class HighlightedSegmentDTO:
@@ -66,18 +68,11 @@ class LogHighlightClient:
                 if not line:
                     return None
                 data = json.loads(line)
-                segments = []
-                for seg in data.get("segments", []):
-                    segments.append(
-                        HighlightedSegmentDTO(
-                            start=seg["start"],
-                            length=seg["length"],
-                            color=tuple(seg["color"]),
-                            bold=seg.get("bold", False),
-                        )
-                    )
-                return segments
-        except Exception:
+                return [
+                    dataclass_from_mapping(HighlightedSegmentDTO, seg)
+                    for seg in data.get("segments", [])
+                ]
+        except (OSError, ValueError, RuntimeError):
             return None
 
     def shutdown(self) -> None:

@@ -31,6 +31,8 @@ from formbridge.connection import EndpointConnectionFields, EndpointConnectionSp
 from formbridge.contracts import (
     AGENT_PARAMETER_DESCRIPTION_METADATA_KEY,
     AGENT_PARAMETER_PRODUCER_OUTPUT_CONTRACT_METADATA_KEY,
+    AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY,
+    AGENT_REQUEST_FACTORY_FLATTENED_METADATA_KEY,
     AgentCliRequest,
     AgentDataclassCliRequest,
     AgentError,
@@ -338,7 +340,7 @@ class UiCodeDocumentCurrentRevision:
 
 
 @dataclass(frozen=True, kw_only=True)
-class UiCodeDocumentOptionalBaseRevision:
+class UiCodeDocumentOptionalBaseRevision(AgentDataclassCliRequest):
     base_revision_token: str | None = field(
         default=None,
         metadata={
@@ -612,30 +614,10 @@ class UiPageRequest:
 class UiCodeDocumentRequest(
     UiCodeDocumentIdentity,
     SelectionModeCarrier,
-    AgentCliRequest,
+    AgentDataclassCliRequest,
 ):
+    selection_mode: str = SelectedItems.name
     clean: bool = True
-
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        document_id: str,
-        selection_mode: str = SelectedItems.name,
-        clean: bool = True,
-    ) -> UiCodeDocumentRequest:
-        return cls(
-            document_id=document_id,
-            selection_mode=selection_mode,
-            clean=clean,
-        )
-
-    def as_tool_arguments(self) -> JsonObject:
-        return {
-            "document_id": self.document_id,
-            "selection_mode": self.selection_mode,
-            "clean": self.clean,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -643,30 +625,8 @@ class UiStateSurfaceRequest(
     UiStateSurfaceIdentity,
     SelectionModeCarrier,
     UiCodeDocumentOptionalBaseRevision,
-    AgentCliRequest,
 ):
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        surface_id: str,
-        selection_mode: str = AllItems.name,
-        base_revision_token: str | None = None,
-    ) -> UiStateSurfaceRequest:
-        return cls(
-            surface_id=surface_id,
-            selection_mode=selection_mode,
-            base_revision_token=base_revision_token,
-        )
-
-    def as_tool_arguments(self) -> JsonObject:
-        """Project the declared state-surface factory fields to MCP arguments."""
-
-        return {
-            "surface_id": self.surface_id,
-            "selection_mode": self.selection_mode,
-            "base_revision_token": self.base_revision_token,
-        }
+    selection_mode: str = AllItems.name
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1085,22 +1045,14 @@ class UiWindowOpenPolicy:
 class UiWindowOperationRequest(UiWindowIdentity):
     """Shared request contract for operations against a UI window."""
 
-    open_policy: UiWindowOpenPolicy
+    open_policy: UiWindowOpenPolicy = field(
+        metadata={AGENT_REQUEST_FACTORY_FLATTENED_METADATA_KEY: True}
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class UiWindowFocusRequest(UiWindowOperationRequest):
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        window_id: str,
-        create_if_missing: bool = True,
-    ) -> UiWindowFocusRequest:
-        return cls(
-            window_id=window_id,
-            open_policy=UiWindowOpenPolicy(create_if_missing=create_if_missing),
-        )
+class UiWindowFocusRequest(UiWindowOperationRequest, AgentDataclassCliRequest):
+    """Request focusing (and optionally creating) one UI window."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1146,16 +1098,8 @@ class UiWindowNavigateResult(AgentResultEnvelope, UiWindowIdentity):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class UiWindowCloseRequest(UiWindowIdentity):
+class UiWindowCloseRequest(UiWindowIdentity, AgentDataclassCliRequest):
     """Request a normal close for one currently open UI window."""
-
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        window_id: str,
-    ) -> UiWindowCloseRequest:
-        return cls(window_id=window_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1193,9 +1137,9 @@ class UiWindowSnapshotRequest(
         )
 
     def as_tool_arguments(self) -> JsonObject:
+        raw = cast(JsonObject, to_jsonable(self))
         return {
-            "window_id": self.window_id,
-            **to_jsonable(project_dataclass(WindowSnapshotCaptureSpec, self)),
+            **{k: v for k, v in raw.items() if k != "open_policy"},
             "create_if_missing": self.open_policy.create_if_missing,
         }
 
@@ -1219,40 +1163,16 @@ class UiWindowSnapshotResult(
 class UiWidgetTreeRequest(
     WidgetTreeProjectionControls,
     UiWindowOperationRequest,
-    AgentCliRequest,
+    AgentDataclassCliRequest,
 ):
+    open_policy: UiWindowOpenPolicy = field(
+        default=UiWindowOpenPolicy(create_if_missing=False),
+        metadata={AGENT_REQUEST_FACTORY_FLATTENED_METADATA_KEY: True},
+    )
     actionable_only: bool = True
     include_tree: bool = False
     max_depth: int | None = 8
     max_nodes: int | None = 80
-
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        window_id: str,
-        create_if_missing: bool = False,
-        maximum_text_length: int = (WidgetTreeProjectionControls.default_maximum_text_length()),
-        maximum_item_model_nodes: int | None = (
-            WidgetTreeProjectionControls.default_maximum_item_model_nodes()
-        ),
-        truncation_suffix: str = (WidgetTreeProjectionControls.default_truncation_suffix()),
-        actionable_only: bool = True,
-        include_tree: bool = False,
-        max_depth: int | None = 8,
-        max_nodes: int | None = 80,
-    ) -> UiWidgetTreeRequest:
-        return cls(
-            window_id=window_id,
-            open_policy=UiWindowOpenPolicy(create_if_missing=create_if_missing),
-            maximum_text_length=maximum_text_length,
-            maximum_item_model_nodes=maximum_item_model_nodes,
-            truncation_suffix=truncation_suffix,
-            actionable_only=actionable_only,
-            include_tree=include_tree,
-            max_depth=max_depth,
-            max_nodes=max_nodes,
-        )
 
     @classmethod
     def default_include_tree(cls) -> bool:
@@ -1279,19 +1199,6 @@ class UiWidgetTreeRequest(
             maximum_depth=self.max_depth,
             maximum_nodes=self.max_nodes,
         )
-
-    def as_tool_arguments(self) -> JsonObject:
-        return {
-            "window_id": self.window_id,
-            "create_if_missing": self.open_policy.create_if_missing,
-            "maximum_text_length": self.maximum_text_length,
-            "maximum_item_model_nodes": self.maximum_item_model_nodes,
-            "truncation_suffix": self.truncation_suffix,
-            "actionable_only": self.actionable_only,
-            "include_tree": self.include_tree,
-            "max_depth": self.max_depth,
-            "max_nodes": self.max_nodes,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -1644,29 +1551,13 @@ class UiObjectStateFieldHelpRequest(UiSemanticAddress):
 
 
 @dataclass(frozen=True, slots=True)
-class UiObjectStateFieldHelpQuery(AgentCliRequest):
+class UiObjectStateFieldHelpQuery(AgentDataclassCliRequest):
     """Public query for field help; scope may be inferred when unique."""
 
     field_path: str
     object_state_scope_id: str | None = None
     window_id: str | None = None
     max_description_chars: int = 4_000
-
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        field_path: str,
-        object_state_scope_id: str | None = None,
-        window_id: str | None = None,
-        max_description_chars: int = 4_000,
-    ) -> UiObjectStateFieldHelpQuery:
-        return cls(
-            field_path=field_path,
-            object_state_scope_id=object_state_scope_id,
-            window_id=window_id,
-            max_description_chars=max_description_chars,
-        )
 
     def __post_init__(self) -> None:
         if self.max_description_chars < 0:
@@ -1689,14 +1580,6 @@ class UiObjectStateFieldHelpQuery(AgentCliRequest):
             field_path=self.field_path,
             window_id=self.window_id,
         )
-
-    def as_tool_arguments(self) -> JsonObject:
-        return {
-            "field_path": self.field_path,
-            "object_state_scope_id": self.object_state_scope_id,
-            "window_id": self.window_id,
-            "max_description_chars": self.max_description_chars,
-        }
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1818,15 +1701,21 @@ class UiObjectStateScopeCatalog(
 @dataclass(frozen=True, slots=True)
 class UiObjectStateScopeListRequest(
     UiObjectStateScopeVisibility,
-    AgentCliRequest,
+    AgentDataclassCliRequest,
 ):
     scope_ids: tuple[str, ...] = ()
     include_fields: bool = False
     field_limit: int = 200
     field_offset: int = 0
     include_field_values: bool = False
-    include_field_descriptions: bool = False
-    field_paths: tuple[str, ...] = ()
+    include_field_descriptions: bool = field(
+        default=False,
+        metadata={AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY: True},
+    )
+    field_paths: tuple[str, ...] = field(
+        default=(),
+        metadata={AGENT_REQUEST_FACTORY_EXCLUDED_METADATA_KEY: True},
+    )
     field_filter: type[UiObjectStateFieldFilter] = AllFields
 
     @classmethod
@@ -1849,32 +1738,6 @@ class UiObjectStateScopeListRequest(
             field_filter=field_options.field_filter,
         )
 
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        scope_ids: tuple[str, ...] = (),
-        include_system_scopes: bool = False,
-        include_fields: bool = False,
-        include_field_values: bool = False,
-        field_filter: str = AllFields.name,
-        field_limit: int = 200,
-        field_offset: int = 0,
-    ) -> UiObjectStateScopeListRequest:
-        return cls.from_visibility_options(
-            UiObjectStateScopeVisibility(
-                include_system_scopes=include_system_scopes,
-            ),
-            UiObjectStateScopeListRequest(
-                include_fields=include_fields,
-                include_field_values=include_field_values,
-                field_limit=field_limit,
-                field_offset=field_offset,
-                field_filter=UiObjectStateFieldFilter.named(field_filter),
-            ),
-            scope_ids=tuple(scope_ids),
-        )
-
     def filtered_catalog(
         self,
         catalog: UiObjectStateScopeCatalog,
@@ -1890,17 +1753,6 @@ class UiObjectStateScopeListRequest(
                 if scope.identity.object_state_scope_id in requested_scope_ids
             ),
         )
-
-    def as_tool_arguments(self) -> JsonObject:
-        return {
-            "scope_ids": list(self.scope_ids),
-            "include_system_scopes": self.include_system_scopes,
-            "include_fields": self.include_fields,
-            "include_field_values": self.include_field_values,
-            "field_filter": self.field_filter.name,
-            "field_limit": self.field_limit,
-            "field_offset": self.field_offset,
-        }
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1941,7 +1793,7 @@ class UiObjectStateFieldListResult(AgentResultEnvelope):
 
 
 @dataclass(frozen=True, slots=True)
-class UiObjectStateFieldListQuery(AgentCliRequest):
+class UiObjectStateFieldListQuery(AgentDataclassCliRequest):
     """Public ObjectState field query projected from the scope-list bridge ABI."""
 
     source_query_scan_limit: ClassVar[int] = 1_000
@@ -1959,40 +1811,6 @@ class UiObjectStateFieldListQuery(AgentCliRequest):
     max_fields: int = 100
     max_value_items: int = 20
     max_value_chars: int = 1000
-
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        scope_ids: tuple[str, ...] = (),
-        field_paths: tuple[str, ...] = (),
-        field_path_contains: tuple[str, ...] = (),
-        include_system_scopes: bool = False,
-        include_clean_fields: bool = True,
-        include_container_fields: bool = False,
-        field_filter: str = AllFields.name,
-        include_field_values: bool = False,
-        field_limit: int = 200,
-        field_offset: int = 0,
-        max_fields: int = 100,
-        max_value_items: int = 20,
-        max_value_chars: int = 1000,
-    ) -> UiObjectStateFieldListQuery:
-        return cls(
-            scope_ids=tuple(scope_ids),
-            field_paths=tuple(field_paths),
-            field_path_contains=tuple(field_path_contains),
-            include_system_scopes=include_system_scopes,
-            include_clean_fields=include_clean_fields,
-            include_container_fields=include_container_fields,
-            field_filter=UiObjectStateFieldFilter.named(field_filter),
-            include_field_values=include_field_values,
-            field_limit=field_limit,
-            field_offset=field_offset,
-            max_fields=max_fields,
-            max_value_items=max_value_items,
-            max_value_chars=max_value_chars,
-        )
 
     def __post_init__(self) -> None:
         if self.field_limit < 0 or self.field_offset < 0:
@@ -2044,52 +1862,13 @@ class UiObjectStateFieldListQuery(AgentCliRequest):
             scope_ids=self.scope_ids,
         )
 
-    def as_tool_arguments(self) -> JsonObject:
-        return {
-            "scope_ids": list(self.scope_ids),
-            "field_paths": list(self.field_paths),
-            "field_path_contains": list(self.field_path_contains),
-            "include_system_scopes": self.include_system_scopes,
-            "include_clean_fields": self.include_clean_fields,
-            "include_container_fields": self.include_container_fields,
-            "field_filter": self.field_filter.name,
-            "include_field_values": self.include_field_values,
-            "field_limit": self.field_limit,
-            "field_offset": self.field_offset,
-            "max_fields": self.max_fields,
-            "max_value_items": self.max_value_items,
-            "max_value_chars": self.max_value_chars,
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class UiCodeDocumentValidationRequest(
     UiCodeDocumentIdentity,
     UiCodeDocumentOptionalBaseRevision,
-    AgentCliRequest,
 ):
     source: str
-
-    @classmethod
-    def from_fields(
-        cls,
-        *,
-        document_id: str,
-        source: str,
-        base_revision_token: str | None = None,
-    ) -> UiCodeDocumentValidationRequest:
-        return cls(
-            document_id=document_id,
-            source=source,
-            base_revision_token=base_revision_token,
-        )
-
-    def as_tool_arguments(self) -> JsonObject:
-        return {
-            "document_id": self.document_id,
-            "source": self.source,
-            "base_revision_token": self.base_revision_token,
-        }
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -2332,25 +2111,12 @@ class UiBridgeOperationStatusRequest(AgentDataclassCliRequest):
 
 
 @dataclass(frozen=True, slots=True)
-class UiBridgeOperationWaitRequest(AgentCliRequest):
+class UiBridgeOperationWaitRequest(AgentDataclassCliRequest):
     """Bounded terminal wait for one accepted UI bridge operation."""
 
     operation_id: str
     timeout_seconds: float = 30.0
     poll_interval_seconds: float = 0.5
-
-    @classmethod
-    def from_fields(
-        cls,
-        operation_id: str,
-        timeout_seconds: float = 30.0,
-        poll_interval_seconds: float = 0.5,
-    ) -> UiBridgeOperationWaitRequest:
-        return cls(
-            operation_id=operation_id,
-            timeout_seconds=timeout_seconds,
-            poll_interval_seconds=poll_interval_seconds,
-        )
 
     def __post_init__(self) -> None:
         if not self.operation_id:
@@ -2362,15 +2128,6 @@ class UiBridgeOperationWaitRequest(AgentCliRequest):
             or not 0.05 <= self.poll_interval_seconds <= 5.0
         ):
             raise ValueError("poll_interval_seconds must be between 0.05 and 5.")
-
-    def as_tool_arguments(self) -> JsonObject:
-        """Project the declared operation-wait factory fields to MCP arguments."""
-
-        return {
-            "operation_id": self.operation_id,
-            "timeout_seconds": self.timeout_seconds,
-            "poll_interval_seconds": self.poll_interval_seconds,
-        }
 
 
 @dataclass(frozen=True, slots=True)
