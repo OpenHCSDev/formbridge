@@ -49,12 +49,12 @@ def get_cpu_freq_mhz() -> int:
                 **BackgroundProcessLaunchPolicy.current().popen_arguments(),
             )
             return int(output.strip())
-        except Exception:
+        except (OSError, subprocess.SubprocessError, ValueError):
             return 0
     try:
         freq = psutil.cpu_freq()
         return int(freq.current) if freq else 0
-    except Exception:
+    except (OSError, AttributeError, RuntimeError):
         return 0
 
 
@@ -180,10 +180,11 @@ class BackgroundMetricPoller(BackgroundPollerABC, Generic[MetricT]):
         while not self._stop_event.is_set():
             try:
                 value = self._probe()
-            except Exception:
-                value = self.latest()
-            with self._lock:
-                self._value = value
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
+            else:
+                with self._lock:
+                    self._value = value
             self._stop_event.wait(self.cadence.seconds)
 
 
@@ -353,7 +354,7 @@ class PersistentNvidiaSmiPoller(BackgroundPollerABC):
                 bufsize=1,
                 **BackgroundProcessLaunchPolicy.current().popen_arguments(),
             )
-        except Exception:
+        except OSError:
             self._process = None
             with self._lock:
                 self._latest_metrics = GpuMetrics.unavailable("NVIDIA SMI Error")
@@ -368,10 +369,10 @@ class PersistentNvidiaSmiPoller(BackgroundPollerABC):
         try:
             process.terminate()
             process.wait(timeout=1.0)
-        except Exception:
+        except (OSError, subprocess.TimeoutExpired):
             try:
                 process.kill()
-            except Exception:
+            except OSError:
                 pass
 
     def _run(self) -> None:
@@ -487,7 +488,7 @@ class SystemMetricsSampler:
                 vram_used_mb=gpu.memoryUsed,
                 vram_total_mb=gpu.memoryTotal,
             )
-        except Exception:
+        except (OSError, RuntimeError, ValueError):
             return GpuMetrics.unavailable("GPU Error")
 
     def _initial_gpu_metrics(self) -> GpuMetrics:

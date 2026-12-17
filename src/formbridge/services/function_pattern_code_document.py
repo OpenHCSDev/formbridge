@@ -35,11 +35,6 @@ from formbridge.services.scope_token_service import (
     ScopeTokenGenerator,
     reconcile_occurrence_tokens,
 )
-from formbridge.services.window_code_document import (
-    PYTHON_MIME_TYPE,
-    WindowCodeDocument,
-    WindowCodeDocumentDriver,
-)
 
 logger = logging.getLogger(__name__)
 FUNCTION_PATTERN_AUTHORITY_ATTR = "__function_pattern_authority__"
@@ -1122,37 +1117,3 @@ class FunctionPatternCodeDocumentService:
         if callable(existing_entry) and not next_value.kwargs:
             return next_value.func
         return next_value.func, next_value.kwargs
-
-
-class FunctionPatternScopeCodeDocumentDriver(WindowCodeDocumentDriver):
-    """WindowCodeDocumentDriver for registered child function ObjectStates."""
-
-    def __init__(
-        self,
-        scope_id: str,
-        service: FunctionPatternCodeDocumentService | None = None,
-    ) -> None:
-        self._scope_id = scope_id
-        self._service = service or FunctionPatternCodeDocumentService()
-
-    @classmethod
-    def handles_scope(cls, scope_id: str) -> bool:
-        """Return whether this driver can service the requested scope."""
-        return FunctionPatternCodeDocumentService().is_function_child_scope(scope_id)
-
-    def read_document(self, clean: bool = True) -> WindowCodeDocument:
-        return WindowCodeDocument(
-            title=self._service.child_scope_title(self._scope_id),
-            source=self._service.child_scope_source(
-                self._scope_id,
-                clean_mode=clean,
-            ),
-            mime_type=PYTHON_MIME_TYPE,
-            declaration_type=FunctionPatternValue,
-        )
-
-    def validate_source(self, source: str) -> None:
-        self._service.validate_child_scope_source(self._scope_id, source)
-
-    def apply_source(self, source: str) -> None:
-        self._service.apply_child_scope_source(self._scope_id, source)

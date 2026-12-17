@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import PurePath
@@ -13,22 +14,120 @@ from python_introspect import DocstringInfo
 DEFAULT_HELP_DOCUMENT_MAX_CHARS = 50_000
 
 
+def _render_unsupported_html(content: str) -> str:
+    raise ValueError("rendered_html() is only valid for reStructuredText documents")
+
+
+def _render_rst_html(content: str) -> str:
+    try:
+        from docutils.core import publish_parts
+    except ImportError:
+        return f"<pre>{html.escape(content)}</pre>"
+    parts = publish_parts(
+        content,
+        writer_name="html5",
+        settings_overrides={
+            "raw_enabled": False,
+            "file_insertion_enabled": False,
+            "report_level": 5,
+            "halt_level": 6,
+            "output_encoding": "unicode",
+            "embed_stylesheet": False,
+        },
+    )
+    return str(parts["html_body"])
+
+
+def _strip_no_heading(
+    lines: list[str],
+    first_content_index: int,
+    normalized_expected: str,
+) -> bool:
+    return False
+
+
+def _strip_markdown_heading(
+    lines: list[str],
+    first_content_index: int,
+    normalized_expected: str,
+) -> bool:
+    match = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", lines[first_content_index])
+    if match is None or _normalized_heading(match.group(1)) != normalized_expected:
+        return False
+    del lines[first_content_index]
+    return True
+
+
+def _is_rst_underline(underline: str, title_length: int) -> bool:
+    if len(underline) < title_length or len(set(underline)) != 1:
+        return False
+    return underline[0] in "=-~^\"'`:+*#<>_"
+
+
+def _strip_rst_heading(
+    lines: list[str],
+    first_content_index: int,
+    normalized_expected: str,
+) -> bool:
+    underline_index = first_content_index + 1
+    if underline_index >= len(lines):
+        return False
+    title = lines[first_content_index].strip()
+    underline = lines[underline_index].strip()
+    if _normalized_heading(title) != normalized_expected or not _is_rst_underline(
+        underline, len(title)
+    ):
+        return False
+    del lines[first_content_index : underline_index + 1]
+    return True
+
+
 class HelpDocumentFormat(StrEnum):
     """Markup format owned by one help document."""
 
-    PLAIN_TEXT = "plain_text"
-    MARKDOWN = "markdown"
-    RESTRUCTURED_TEXT = "restructured_text"
+    _suffixes: tuple[str, ...]
+    _render_html: Callable[[str], str]
+    _strip_heading: Callable[[list[str], int, str], bool]
+
+    PLAIN_TEXT = ("plain_text", (), _render_unsupported_html, _strip_no_heading)
+    MARKDOWN = ("markdown", (".md", ".markdown"), _render_unsupported_html, _strip_markdown_heading)
+    RESTRUCTURED_TEXT = ("restructured_text", (".rst",), _render_rst_html, _strip_rst_heading)
+
+    def __new__(
+        cls,
+        value: str,
+        suffixes: tuple[str, ...],
+        render_html: Callable[[str], str],
+        strip_heading: Callable[[list[str], int, str], bool],
+    ) -> HelpDocumentFormat:
+        member = str.__new__(cls, value)
+        member._value_ = value
+        member._suffixes = suffixes
+        member._render_html = render_html
+        member._strip_heading = strip_heading
+        return member
 
     @classmethod
     def from_source_path(cls, source_path: str) -> HelpDocumentFormat:
         """Resolve markup from a source document's declared filename."""
         suffix = PurePath(source_path).suffix.casefold()
-        if suffix in {".md", ".markdown"}:
-            return cls.MARKDOWN
-        if suffix == ".rst":
-            return cls.RESTRUCTURED_TEXT
+        for member in cls:
+            if suffix in member._suffixes:
+                return member
         return cls.PLAIN_TEXT
+
+    def render_html(self, content: str) -> str:
+        """Render document content to HTML using this format's renderer."""
+        return self._render_html(content)
+
+    def strip_leading_heading(
+        self,
+        lines: list[str],
+        first_content_index: int,
+        normalized_expected: str,
+    ) -> bool:
+        """Remove a matching leading heading in place and report whether one was removed."""
+        return self._strip_heading(lines, first_content_index, normalized_expected)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,25 +198,7 @@ class HelpDocument:
 
     def rendered_html(self) -> str:
         """Render reStructuredText safely for Qt's rich-text engine."""
-        if self.markup is not HelpDocumentFormat.RESTRUCTURED_TEXT:
-            raise ValueError("rendered_html() is only valid for reStructuredText documents")
-        try:
-            from docutils.core import publish_parts
-        except ImportError:
-            return f"<pre>{html.escape(self.content)}</pre>"
-        parts = publish_parts(
-            self.content,
-            writer_name="html5",
-            settings_overrides={
-                "raw_enabled": False,
-                "file_insertion_enabled": False,
-                "report_level": 5,
-                "halt_level": 6,
-                "output_encoding": "unicode",
-                "embed_stylesheet": False,
-            },
-        )
-        return str(parts["html_body"])
+        return self.markup.render_html(self.content)
 
     def bounded(
         self,
@@ -145,26 +226,7 @@ class HelpDocument:
             return self
         normalized_expected = _normalized_heading(expected_title)
 
-        if self.markup is HelpDocumentFormat.MARKDOWN:
-            match = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", lines[first_content_index])
-            if match is None or _normalized_heading(match.group(1)) != normalized_expected:
-                return self
-            del lines[first_content_index]
-        elif self.markup is HelpDocumentFormat.RESTRUCTURED_TEXT:
-            underline_index = first_content_index + 1
-            if underline_index >= len(lines):
-                return self
-            title = lines[first_content_index].strip()
-            underline = lines[underline_index].strip()
-            if (
-                _normalized_heading(title) != normalized_expected
-                or len(set(underline)) != 1
-                or next(iter(set(underline)), "") not in "=-~^\"'`:+*#<>_"
-                or len(underline) < len(title)
-            ):
-                return self
-            del lines[first_content_index : underline_index + 1]
-        else:
+        if not self.markup.strip_leading_heading(lines, first_content_index, normalized_expected):
             return self
 
         while lines and not lines[0].strip():

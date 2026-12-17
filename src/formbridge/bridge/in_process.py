@@ -387,6 +387,14 @@ class UiObjectStateSnapshotProvider(UiBridgeSnapshotProviderABC):
             )
         return tuple(branches)
 
+    def _system_snapshot_ref(self, history, index: int) -> UiSnapshotRef:
+        return self._snapshot_ref(
+            history[index],
+            index,
+            history,
+            ObjectStateScopeVisibility(UiObjectStateScopeVisibility(include_system_scopes=True)),
+        )
+
     def current_snapshot(self) -> UiSnapshotRef | None:
         history = ObjectStateRegistry.get_branch_history()
         if not history:
@@ -394,12 +402,7 @@ class UiObjectStateSnapshotProvider(UiBridgeSnapshotProviderABC):
         current_index = self.current_snapshot_index()
         if current_index == -1:
             return None
-        return self._snapshot_ref(
-            history[current_index],
-            current_index,
-            history,
-            ObjectStateScopeVisibility(UiObjectStateScopeVisibility(include_system_scopes=True)),
-        )
+        return self._system_snapshot_ref(history, current_index)
 
     def current_snapshot_index(self) -> int:
         current_index = ObjectStateRegistry.get_current_snapshot_index()
@@ -529,14 +532,7 @@ class UiObjectStateSnapshotProvider(UiBridgeSnapshotProviderABC):
             else:
                 index = request.index
             if 0 <= index < len(history):
-                return self._snapshot_ref(
-                    history[index],
-                    index,
-                    history,
-                    ObjectStateScopeVisibility(
-                        UiObjectStateScopeVisibility(include_system_scopes=True)
-                    ),
-                )
+                return self._system_snapshot_ref(history, index)
             return None
         if request.branch is not None:
             branches = {branch.name: branch for branch in self.branch_refs()}
@@ -563,14 +559,7 @@ class UiObjectStateSnapshotProvider(UiBridgeSnapshotProviderABC):
         history = ObjectStateRegistry.get_branch_history(branch)
         for index, snapshot in enumerate(history):
             if snapshot.id == snapshot_id:
-                return self._snapshot_ref(
-                    snapshot,
-                    index,
-                    history,
-                    ObjectStateScopeVisibility(
-                        UiObjectStateScopeVisibility(include_system_scopes=True)
-                    ),
-                )
+                return self._system_snapshot_ref(history, index)
         return None
 
     def _snapshot_ref(

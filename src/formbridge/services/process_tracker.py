@@ -114,7 +114,7 @@ class ProcessTracker:
             logger.debug(f"Updated process tracker: {len(self.alive_pids)} alive processes")
             return changed
 
-        except Exception as e:
+        except OSError as e:
             logger.warning(f"Failed to update process tracker: {e}")
             return False
 
