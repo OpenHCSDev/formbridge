@@ -733,9 +733,12 @@ class FunctionPatternCodeDocumentService:
                 state.reset_parameter(param_name)
 
     @staticmethod
-    def _editable_callable_surface(func: FunctionAuthority) -> tuple[tuple, frozenset[str]]:
-        """Return the parameter surface that an ObjectState can represent."""
+    def _editable_state_surface(
+        state: ObjectState,
+    ) -> tuple[tuple, frozenset[str], frozenset[str]]:
+        """Return the callable signature surface and flattened parameter keys."""
 
+        func = state.object_instance
         signature = inspect.signature(func)
         return (
             tuple(
@@ -743,17 +746,6 @@ class FunctionPatternCodeDocumentService:
                 for parameter in signature.parameters.values()
             ),
             parameter_exclusions(func),
-        )
-
-    @classmethod
-    def _editable_state_surface(
-        cls,
-        state: ObjectState,
-    ) -> tuple[tuple[tuple, frozenset[str]], frozenset[str]]:
-        """Return both the callable signature surface and flattened parameter keys."""
-
-        return (
-            cls._editable_callable_surface(state.object_instance),
             frozenset(state.parameters),
         )
 
