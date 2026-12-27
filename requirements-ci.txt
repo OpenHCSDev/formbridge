@@ -1,3 +1,0 @@
-# Source candidates needed to validate this checkout before coordinated publication.
-# ObjectState 5 is a source candidate pending coordinated publication.
-objectstate @ git+https://github.com/OpenHCSDev/ObjectState.git@main
