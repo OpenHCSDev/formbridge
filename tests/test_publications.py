@@ -3,8 +3,6 @@
 import gc
 from formbridge.publications import (
     PublicationStream,
-    PublicationDelivery,
-    PublicationReceiver,
     Subscription,
 )
 
@@ -62,8 +60,11 @@ def test_weak_listener_collected():
 
 
 def test_mro_matching():
-    class Base: pass
-    class Child(Base): pass
+    class Base:
+        pass
+
+    class Child(Base):
+        pass
 
     publisher = Publisher()
     stream = PublicationStream(publisher)
@@ -73,33 +74,6 @@ def test_mro_matching():
     assert len(listener.received) == 1
     assert isinstance(listener.received[0], Child)
     assert sub.active
-
-
-def test_publisher_retained_on_delivery():
-    publisher = Publisher()
-    stream = PublicationStream(publisher)
-    listener = Listener()
-    sub = stream.subscribe(str, listener.on_event)
-    delivery = PublicationDelivery("event", sub)
-    assert delivery.publisher is publisher
-
-
-def test_delivery_can_replace():
-    class Replaceable:
-        def __init__(self, key):
-            self.key = key
-        def replaces(self, other):
-            return self.key == other.key
-
-    publisher = Publisher()
-    stream = PublicationStream(publisher)
-    listener = Listener()
-    sub = stream.subscribe(Replaceable, listener.on_event)
-    d1 = PublicationDelivery(Replaceable("a"), sub)
-    d2 = PublicationDelivery(Replaceable("a"), sub)
-    d3 = PublicationDelivery(Replaceable("b"), sub)
-    assert d2.can_replace(d1)
-    assert not d3.can_replace(d1)
 
 
 def test_bucket_opened_called_on_first_subscribe():

@@ -733,9 +733,12 @@ class FunctionPatternCodeDocumentService:
                 state.reset_parameter(param_name)
 
     @staticmethod
-    def _editable_callable_surface(func: FunctionAuthority) -> tuple[tuple, frozenset[str]]:
-        """Return the parameter surface that an ObjectState can represent."""
+    def _editable_state_surface(
+        state: ObjectState,
+    ) -> tuple[tuple, frozenset[str], frozenset[str]]:
+        """Return the callable signature surface and flattened parameter keys."""
 
+        func = state.object_instance
         signature = inspect.signature(func)
         return (
             tuple(
@@ -743,6 +746,7 @@ class FunctionPatternCodeDocumentService:
                 for parameter in signature.parameters.values()
             ),
             parameter_exclusions(func),
+            frozenset(state.parameters),
         )
 
     @classmethod
@@ -755,25 +759,20 @@ class FunctionPatternCodeDocumentService:
     ) -> ObjectState:
         """Synchronize one existing child, replacing it when its form changes."""
 
-        next_callable = EditableFunctionPatternCallable.for_entry(
-            entry.func,
-            entry.kwargs,
+        expected_state = cls.create_function_state(
+            scope_id=state.scope_id,
+            parent_state=parent_state,
+            entry=entry,
         )
         if not cls.same_function_authority(state.object_instance, entry.func) or (
-            cls._editable_callable_surface(state.object_instance)
-            != cls._editable_callable_surface(next_callable)
+            cls._editable_state_surface(state)
+            != cls._editable_state_surface(expected_state)
         ):
-            cls.replace_function_state(
-                scope_id=state.scope_id,
-                parent_state=parent_state,
-                entry=entry,
-            )
-            replacement = ObjectStateRegistry.get_by_scope(state.scope_id)
-            if replacement is None:
-                raise FunctionPatternRoundTripError(
-                    f"Function child state {state.scope_id!r} was not replaced."
-                )
-            return replacement
+            current = ObjectStateRegistry.get_by_scope(state.scope_id)
+            if current is not None:
+                ObjectStateRegistry.unregister(current, _skip_snapshot=True)
+            ObjectStateRegistry.register(expected_state, _skip_snapshot=True)
+            return expected_state
 
         cls.apply_kwargs_to_state(
             state=state,
