@@ -12,6 +12,7 @@ from objectstate.lazy_factory import LazyDataclass
 from python_introspect import (
     get_enum_from_list,
     optional_member_type,
+    resolve_annotated,
 )
 from python_introspect import (
     is_enum_type as annotation_is_enum_type,
@@ -53,7 +54,7 @@ class ParameterTypeUtils:
             >>> ParameterTypeUtils.is_optional(str)
             False
         """
-        return optional_member_type(param_type) is not None
+        return optional_member_type(resolve_annotated(param_type)) is not None
 
     @staticmethod
     def is_optional_dataclass(param_type: type) -> bool:
@@ -78,8 +79,8 @@ class ParameterTypeUtils:
             >>> ParameterTypeUtils.is_optional_dataclass(Config)
             False
         """
-        optional_type = optional_member_type(param_type)
-        return optional_type is not None and dataclasses.is_dataclass(optional_type)
+        optional_type = optional_member_type(resolve_annotated(param_type))
+        return optional_type is not None and dataclasses.is_dataclass(resolve_annotated(optional_type))
 
     @staticmethod
     def get_optional_inner_type(param_type: type) -> type:
@@ -102,10 +103,10 @@ class ParameterTypeUtils:
             >>> ParameterTypeUtils.get_optional_inner_type(Optional[str])
             <class 'str'>
         """
-        optional_type = optional_member_type(param_type)
+        optional_type = optional_member_type(resolve_annotated(param_type))
         if optional_type is None:
             raise ValueError(f"Type {param_type} is not Optional")
-        return optional_type
+        return resolve_annotated(optional_type)
 
     @staticmethod
     def is_enum_type(param_type: type) -> bool:

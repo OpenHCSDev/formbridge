@@ -146,8 +146,8 @@ class OptionalDataclassInfo(DirectDataclassInfo):
 
     @staticmethod
     def matches(param_type: type) -> bool:
-        inner_type = optional_member_type(param_type)
-        return inner_type is not None and is_dataclass(inner_type)
+        inner_type = optional_member_type(resolve_annotated(param_type))
+        return inner_type is not None and is_dataclass(resolve_annotated(inner_type))
 
 
 @dataclass
@@ -156,8 +156,8 @@ class OptionalMemberFamilyInfo(OptionalDataclassInfo, MemberFamilyInfo):
 
     @staticmethod
     def matches(param_type: type) -> bool:
-        inner_type = optional_member_type(param_type)
-        return inner_type is not None and MemberFamilyInfo.matches(inner_type)
+        inner_type = optional_member_type(resolve_annotated(param_type))
+        return inner_type is not None and MemberFamilyInfo.matches(resolve_annotated(inner_type))
 
 
 @dataclass
