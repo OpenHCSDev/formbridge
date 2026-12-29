@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from math import isfinite
-from typing import TYPE_CHECKING, ClassVar, TypeVar, cast
+from typing import TYPE_CHECKING, ClassVar, Self, TypeVar, cast
 
 from metaclass_registry import AutoRegisterMeta
 from python_introspect import (
@@ -25,6 +25,7 @@ from zmqruntime.config import (
     SocketPort,
     TransportMode,
 )
+from zmqruntime.transport import AuthenticatedEndpointTarget
 
 from formbridge.bridge.application import UiBridgeApplication
 from formbridge.connection import EndpointConnectionFields, EndpointConnectionSpec
@@ -417,6 +418,43 @@ class UiBridgeConnectionSpec(
             defaults = cls()
         return overlay_non_none_dataclass(defaults, fields)
 
+    def to_authenticated_target(
+        self,
+        *,
+        bridge_instance_id: str | None = None,
+        purpose: str = "UI bridge endpoint",
+    ) -> AuthenticatedEndpointTarget:
+        """Project this UI bridge connection into a Rung-5 ``AuthenticatedEndpointTarget``."""
+
+        return AuthenticatedEndpointTarget(
+            host=self.host,
+            port=self.require_port(purpose),
+            transport_mode=self.transport_mode,
+            persistent=self.persistent,
+            timeout_ms=self.timeout_ms,
+            auth_token=self.auth_token,
+            bridge_instance_id=bridge_instance_id,
+        )
+
+    @classmethod
+    def from_authenticated_target(
+        cls,
+        target: AuthenticatedEndpointTarget,
+        *,
+        descriptor_file_path: str | None = None,
+    ) -> Self:
+        """Construct a ``UiBridgeConnectionSpec`` from an ``AuthenticatedEndpointTarget``."""
+
+        return cls(
+            host=target.host,
+            port=target.port,
+            transport_mode=target.transport_mode,
+            persistent=target.persistent,
+            timeout_ms=target.timeout_ms,
+            auth_token=target.auth_token,
+            descriptor_file_path=descriptor_file_path,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class UiBridgeEndpointIdentity(
@@ -630,7 +668,7 @@ class UiStateSurfaceRequest(
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class UiCodeDocument(AgentResultEnvelope, 
+class UiCodeDocument(AgentResultEnvelope,
     UiCodeDocumentCurrentRevision,
     UiCurrentSnapshotState,
     SelectedScopeIdsCarrier,
