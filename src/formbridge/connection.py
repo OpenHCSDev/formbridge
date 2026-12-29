@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Self
 
 from python_introspect import (
     JsonObject,
@@ -12,7 +13,7 @@ from python_introspect import (
 )
 from zmqruntime.config import NonBlankString, SocketPort, TransportMode
 from zmqruntime.execution.config import ExecutionTransportConfig
-from zmqruntime.transport import TransportEndpoint
+from zmqruntime.transport import EndpointConnectionTarget, TransportEndpoint
 
 from formbridge.contracts import AgentDataclassCliRequest
 
@@ -57,6 +58,33 @@ class EndpointConnectionSpec(AgentDataclassCliRequest):
         arguments = self.runtime_arguments()
         arguments["transport_mode"] = self.transport_mode_value()
         return arguments
+
+    def to_connection_target(
+        self,
+        *,
+        timeout_ms: int = 5000,
+        purpose: str = "ZMQ transport endpoint",
+    ) -> EndpointConnectionTarget:
+        """Project this connection specification into a nominal ``EndpointConnectionTarget``."""
+
+        return EndpointConnectionTarget(
+            host=self.host,
+            port=self.require_port(purpose),
+            transport_mode=self.transport_mode,
+            persistent=self.persistent,
+            timeout_ms=timeout_ms,
+        )
+
+    @classmethod
+    def from_connection_target(cls, target: EndpointConnectionTarget) -> Self:
+        """Construct an ``EndpointConnectionSpec`` from an ``EndpointConnectionTarget``."""
+
+        return cls(
+            host=target.host,
+            port=target.port,
+            transport_mode=target.transport_mode,
+            persistent=target.persistent,
+        )
 
     def public_connection(self) -> EndpointConnectionSpec:
         """Return the credential-free base connection declaration."""
