@@ -354,9 +354,8 @@ def migrate_member_instance(current: object, member: type) -> object:
     hints = _member_type_hints(member)
     current_names = {f.name for f in dataclass_fields(current)}  # type: ignore[arg-type]
     carried: dict[str, object] = {}
-    for target_field in dataclass_fields(member):
-        if not target_field.init or target_field.name not in current_names:
-            continue
+    init_fields = (f for f in dataclass_fields(member) if f.init and f.name in current_names)
+    for target_field in init_fields:
         candidate_val = getattr(current, target_field.name)
         target_ann = hints.get(target_field.name, target_field.type)
         try:
