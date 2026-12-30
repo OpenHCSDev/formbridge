@@ -7,10 +7,26 @@ feedback display and painting. The bodies here are moved from Toad's
 
 from __future__ import annotations
 
+import inspect
+import sys
 from abc import abstractmethod
 from collections.abc import Iterable
+from dataclasses import fields as dataclass_fields
+from dataclasses import is_dataclass
 from enum import Enum
-from typing import Self
+from functools import singledispatch
+from pathlib import Path, PurePath
+from types import NoneType
+from typing import Self, get_origin, get_type_hints
+
+from pycodify import Assignment, generate_python_source, parse_python_assignments
+from python_introspect import (
+    AnnotationChoices,
+    declared_annotation_choices,
+    resolve_annotated,
+    resolve_optional,
+)
+from python_introspect.validation import validate_annotation_value
 
 from formbridge.forms.declared_fields import (
     DeclaredField,
@@ -18,27 +34,7 @@ from formbridge.forms.declared_fields import (
     declarations,
 )
 from formbridge.forms.ui_utils import format_enum_display
-from python_introspect import AnnotationChoices, declared_annotation_choices, resolve_annotated
-from python_introspect.validation import validate_annotation_value
 
-
-import inspect
-import sys
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import fields as dataclass_fields, is_dataclass
-from functools import singledispatch
-from types import NoneType
-from pathlib import Path, PurePath
-from typing import cast, get_origin, get_type_hints
-
-from objectstate import ObjectState, semantic_values_equal
-from pycodify import Assignment, generate_python_source, parse_python_assignments
-from python_introspect import (
-    optional_member_type,
-    resolve_annotated,
-    resolve_optional,
-)
-from formbridge.forms.parameter_value_contracts import ParameterValue
 
 class ValueEditing(DeclaredViews):
     """Shared editing behavior: selection, value text, send/refuse and finish.
@@ -162,7 +158,7 @@ def _parse_sequence_expression(
     if not stripped:
         return container_cls()
     parsed_ns = parse_python_assignments(f"_v = {stripped}", constructors=(annotation,))
-    return container_cls(_as_sequence_elements(parsed_ns["_v"]))
+    return container_cls(_as_sequence_elements(parsed_ns.get("_v")))
 
 
 class BooleanEditing(ValueEditing):
@@ -177,7 +173,9 @@ class BooleanEditing(ValueEditing):
 
 
 class LineEditing(ValueEditing):
-    """Shared line-editor behavior across ``str``, ``int``, ``float``, ``PurePath``, ``tuple``, and ``list`` fields."""
+    """Shared line-editor behavior across ``str``, ``int``, ``float``, ``PurePath``, ``tuple``, and
+    ``list`` fields.
+    """
 
     def target_type(self) -> object:
         base = resolve_annotated(resolve_optional(resolve_annotated(self.field.annotation)))
@@ -210,7 +208,9 @@ class LineEditing(ValueEditing):
         return text
 
     def finish(self) -> None:
-        """Commit pending line text if modified; revert and surface refusal on invalid syntax/bounds."""
+        """Commit pending line text if modified; revert and surface refusal on invalid
+        syntax/bounds.
+        """
         text = self.read_text()
         if text == self.value_text(self.field.value):
             return
@@ -225,12 +225,11 @@ class LineEditing(ValueEditing):
     def acceptable(self, text: str) -> bool:
         """Whether ``text`` parses and satisfies declared annotation constraints."""
         try:
-            validate_annotation_value(
-                self.field.annotation, self.read(text), path=self.field.label
-            )
+            validate_annotation_value(self.field.annotation, self.read(text), path=self.field.label)
         except (SyntaxError, TypeError, ValueError):
             return False
         return True
+
 
 class SelectEditing(ValueEditing):
     """Shared select behavior: option list, value-in-list check, label lookup."""
@@ -333,7 +332,6 @@ class OptionalEditing(ValueEditing):
         return "not set" if value is None else self.member_editor.value_text(value)
 
 
-
 def _member_type_hints(member: type) -> dict[str, object]:
     globalns = vars(sys.modules[member.__module__]) if member.__module__ in sys.modules else {}
     try:
@@ -348,7 +346,9 @@ def _is_dataclass_instance(value: object) -> bool:
 
 
 def migrate_member_instance(current: object, member: type) -> object:
-    """Instantiate ``member``, carrying over any identically named and valid init fields from ``current``."""
+    """Instantiate ``member``, carrying over any identically named and valid init fields from
+    ``current``.
+    """
     if not (_is_dataclass_instance(current) and is_dataclass(member)):
         return member()
     hints = _member_type_hints(member)
@@ -365,5 +365,3 @@ def migrate_member_instance(current: object, member: type) -> object:
             continue
         carried[target_field.name] = candidate_val
     return member(**carried)
-
-

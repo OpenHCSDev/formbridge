@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import TypeVar, cast
+from types import NoneType
+from typing import TypeVar
 
 from objectstate import DottedFieldPath, ObjectState
+from python_introspect import MemberFamily
 
 from formbridge.forms.declared_fields import (
     DeclaredField,
@@ -15,9 +17,15 @@ from formbridge.forms.declared_fields import (
     resolve_optional,
 )
 from formbridge.forms.parameter_form_service import ParameterFormService
-from formbridge.forms.parameter_info_types import MemberFamilyInfo, MemberFamilySequenceInfo, ParameterInfo
-from formbridge.forms.parameter_value_contracts import ParameterValue
-from formbridge.forms.value_editing import ValueEditing, migrate_member_instance
+from formbridge.forms.parameter_info_types import (
+    ParameterInfo,
+    sequence_member_spec,
+)
+from formbridge.forms.value_editing import (
+    ValueEditing,
+    _as_sequence_elements,
+    migrate_member_instance,
+)
 
 _T = TypeVar("_T")
 
@@ -35,7 +43,9 @@ class FollowedFieldView:
         *,
         page: FormPage | None = None,
     ) -> list[tuple[DeclaredField, ParameterInfo]]:
-        """Return ``(DeclaredField, ParameterInfo)`` pairs under ``parent``, optionally filtered to ``page``."""
+        """Return ``(DeclaredField, ParameterInfo)`` pairs under ``parent``, optionally filtered to
+        ``page``.
+        """
         pairs = [
             (DeclaredField(state, path), parameter)
             for path, parameter in ParameterFormService().parameters_for_state(state, parent)
@@ -45,7 +55,10 @@ class FollowedFieldView:
         return [
             (declared, param)
             for declared, param in pairs
-            if DeclaredField(state, DottedFieldPath(declared.path.value.split(".", 1)[0])).metadata(FormPage) == page
+            if DeclaredField(state, DottedFieldPath(declared.path.value.split(".", 1)[0])).metadata(
+                FormPage
+            )
+            == page
         ]
 
     def values(self) -> Iterator[FollowedValueView]:
@@ -55,7 +68,9 @@ class FollowedFieldView:
         return term in self.field.search_text
 
     def sync_structure(self, changed_paths: set[str]) -> bool:
-        """Synchronize dynamic sub-forms after ``ObjectState`` resolution changes; True if index changed."""
+        """Synchronize dynamic sub-forms after ``ObjectState`` resolution changes; True if index
+        changed.
+        """
         del changed_paths
         return False
 
@@ -83,7 +98,9 @@ class FollowedValueView(FollowedFieldView):
 
 
 class FollowedGroupView(FollowedFieldView):
-    """Shared composite group behavior across Qt ``DeclaredGroup`` and Textual ``TextualDeclaredGroup``."""
+    """Shared composite group behavior across Qt ``DeclaredGroup`` and Textual
+    ``TextualDeclaredGroup``.
+    """
 
     parts: Sequence[FollowedFieldView]
 
@@ -117,34 +134,31 @@ class FollowedGroupView(FollowedFieldView):
             part.finish_nested()
 
 
+def is_exact_member_instance(obj: object, member_cls: type) -> bool:
+    """Return True iff ``obj`` is a direct instance of ``member_cls`` (not a strict subclass)."""
+    return isinstance(obj, member_cls) and issubclass(member_cls, type(obj))
+
+
 class FollowedMemberGroupView(FollowedGroupView):
     """Shared polymorphic ``MemberFamilyInfo`` group lifecycle across Qt and Textual frontends."""
 
     _rendered_member_type: type | None
 
-    def member_family_info(self) -> MemberFamilyInfo:
-        decl = self.field.declaration
-        target_type = resolve_optional(resolve_annotated(self.field.annotation))
-        return MemberFamilyInfo(
-            name=decl.name,
-            type=cast(type, target_type),
-            current_value=cast(ParameterValue, self.field.value),
-            default_value=decl.default_value,
-        )
-
     def is_nullable_family(self) -> bool:
         return bool(optional_member_type(resolve_annotated(self.field.annotation)))
 
     def concrete_member_choices(self) -> tuple[tuple[str, type], ...]:
-        return tuple((m.__name__, m) for m in self.member_family_info().member_family.members())
+        target_type = resolve_optional(resolve_annotated(self.field.annotation))
+        family = MemberFamily.declared_by(target_type)
+        return tuple((m.__name__, m) for m in family.members()) if family else ()
 
     def member_options(self) -> tuple[tuple[str, type | None], ...]:
         choices: tuple[tuple[str, type | None], ...] = self.concrete_member_choices()
         return (("None", None), *choices) if self.is_nullable_family() else choices
 
     def active_member_type(self) -> type | None:
-        val = self.field.value
-        return None if type(val) is type(None) else type(val)
+        cls = type(self.field.value)
+        return None if issubclass(cls, NoneType) else cls
 
     def selector_value_for(self, active: type | None, blank_sentinel: _T) -> type | _T:
         return active or blank_sentinel
@@ -154,7 +168,7 @@ class FollowedMemberGroupView(FollowedGroupView):
 
     def select_member_type(self, member: type) -> object:
         current = self.field.value
-        if type(current) is member:
+        if is_exact_member_instance(current, member):
             return current
         migrated = migrate_member_instance(current, member)
         self.field.state.update_parameter(self.field.path.value, migrated)
@@ -180,30 +194,23 @@ class FollowedMemberGroupView(FollowedGroupView):
 
 
 class FollowedMemberSequenceView(FollowedGroupView):
-    """Shared homogeneous ``MemberFamilySequenceInfo`` per-item sub-form lifecycle across Qt and Textual."""
+    """Shared homogeneous ``MemberFamilySequenceInfo`` per-item sub-form lifecycle across Qt and
+    Textual.
+    """
 
     item_forms: Sequence[FollowingForm]
     _item_states: list[ObjectState]
     _item_callbacks: list[Callable[[set[str]], None]]
 
-    def sequence_info(self) -> MemberFamilySequenceInfo:
-        decl = self.field.declaration
-        return MemberFamilySequenceInfo(
-            name=decl.name,
-            type=cast(type, self.field.annotation),
-            current_value=cast(ParameterValue, self.field.value),
-            default_value=decl.default_value,
-        )
-
     def member_choices(self) -> tuple[tuple[str, type], ...]:
-        return tuple((m.__name__, m) for m in self.sequence_info().member_family.members())
+        _container_cls, family = sequence_member_spec(self.field.annotation)
+        return tuple((m.__name__, m) for m in family.members())
 
     def sequence_items(self) -> list[object]:
-        raw = self.field.value
-        return list(cast(Sequence[object], raw)) if raw else []
+        return list(_as_sequence_elements(self.field.value))
 
     def _commit_sequence(self, items: list[object]) -> None:
-        container_cls = self.sequence_info().container_type
+        container_cls, _family = sequence_member_spec(self.field.annotation)
         self.field.state.update_parameter(self.field.path.value, container_cls(items))
 
     def append_member(self, member_cls: type) -> object:
@@ -230,7 +237,7 @@ class FollowedMemberSequenceView(FollowedGroupView):
         items = self.sequence_items()
         if not (0 <= index < len(items)):
             return None
-        if type(items[index]) is member_cls:
+        if is_exact_member_instance(items[index], member_cls):
             return items[index]
         migrated = migrate_member_instance(items[index], member_cls)
         items[index] = migrated
@@ -259,7 +266,10 @@ class FollowedMemberSequenceView(FollowedGroupView):
         items = self.sequence_items()
         if len(items) != len(item_states):
             return True
-        return any(type(item) is not type(st.to_resolved_object()) for item, st in zip(items, item_states, strict=True))
+        return any(
+            not is_exact_member_instance(st.to_resolved_object(), type(item))
+            for item, st in zip(items, item_states, strict=True)
+        )
 
     def rebuild_sequence_items(self) -> None:
         raise NotImplementedError
@@ -283,7 +293,9 @@ class FollowedMemberSequenceView(FollowedGroupView):
         return visible
 
     def sync_structure(self, changed_paths: set[str]) -> bool:
-        if self.field.path.value not in changed_paths and not self.sync_item_states(self._item_states):
+        if self.field.path.value not in changed_paths and not self.sync_item_states(
+            self._item_states
+        ):
             return False
         if self.sync_item_states(self._item_states):
             self.rebuild_sequence_items()
@@ -305,9 +317,7 @@ class FollowingForm:
 
     def build_index(self) -> None:
         self.values: Mapping[str, FollowedValueView] = {
-            view.field.path.value: view
-            for part in self.parts
-            for view in part.values()
+            view.field.path.value: view for part in self.parts for view in part.values()
         }
 
     def follow_state(self) -> None:

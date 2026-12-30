@@ -5,15 +5,20 @@ inline factories specialize dataclasses without changing their value identity.
 """
 
 from abc import ABCMeta
-from collections.abc import Callable, Sequence as SequenceABC
-from typing import get_args, get_origin
+from collections.abc import Callable
+from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass, is_dataclass
+from typing import get_args, get_origin
 
 from objectstate.lazy_factory import get_base_type_for_lazy
-from python_introspect import MemberFamily, optional_member_type, resolve_annotated, resolve_optional
+from python_introspect import (
+    MemberFamily,
+    optional_member_type,
+    resolve_annotated,
+    resolve_optional,
+)
 
 from formbridge.forms.parameter_value_contracts import ParameterValue
-
 
 InlineDataclassWidgetFactory = Callable
 
@@ -21,7 +26,9 @@ InlineDataclassWidgetFactory = Callable
 _INLINE_DATACLASS_WIDGET_FACTORIES: dict[type, InlineDataclassWidgetFactory] = {}
 
 
-def register_inline_dataclass_widget(dataclass_type: type, widget_factory: InlineDataclassWidgetFactory) -> None:
+def register_inline_dataclass_widget(
+    dataclass_type: type, widget_factory: InlineDataclassWidgetFactory
+) -> None:
     """Register the structural editor capability for a dataclass."""
     if not is_dataclass(dataclass_type):
         raise TypeError(
@@ -69,12 +76,12 @@ class ParameterInfoMeta(ABCMeta):
 
     @classmethod
     def select(mcs, root: type, annotation: object) -> type:
-        matches = [kind for kind in mcs._registry
-                   if issubclass(kind, root) and kind.matches(annotation)]
+        matches = [
+            kind for kind in mcs._registry if issubclass(kind, root) and kind.matches(annotation)
+        ]
         if not matches:
             return root
-        specific = [kind for kind in matches
-                    if all(issubclass(kind, other) for other in matches)]
+        specific = [kind for kind in matches if all(issubclass(kind, other) for other in matches)]
         if len(specific) != 1:
             names = ", ".join(sorted(kind.__qualname__ for kind in matches))
             raise TypeError(f"Ambiguous parameter declarations for {annotation!r}: {names}")
@@ -93,12 +100,24 @@ class ParameterInfo(metaclass=ParameterInfoMeta):
     is_required: bool = True
 
     @classmethod
-    def create(cls, name: str, param_type: type, current_value: ParameterValue | None,
-               default_value: ParameterValue | None = None, description: str | None = None,
-               is_required: bool = True) -> "ParameterInfo":
+    def create(
+        cls,
+        name: str,
+        param_type: type,
+        current_value: ParameterValue | None,
+        default_value: ParameterValue | None = None,
+        description: str | None = None,
+        is_required: bool = True,
+    ) -> "ParameterInfo":
         kind = ParameterInfoMeta.select(cls, resolve_annotated(param_type))
-        return kind(name=name, type=param_type, current_value=current_value,
-                    default_value=default_value, description=description, is_required=is_required)
+        return kind(
+            name=name,
+            type=param_type,
+            current_value=current_value,
+            default_value=default_value,
+            description=description,
+            is_required=is_required,
+        )
 
     def nested_form(self, service, analysis):
         """Ordinary values do not create a nested form."""
@@ -137,8 +156,6 @@ class MemberFamilyInfo(DirectDataclassInfo):
     def nested_form(self, service, analysis):
         # The member editor owns its live, scoped nested view, including type changes.
         return None
-
-
 
 
 @dataclass
@@ -184,7 +201,6 @@ class InlineDataclassWidgetInfo(DirectDataclassInfo):
         return factory
 
 
-
 def _sequence_member_entries(
     param_type: object,
 ) -> tuple[tuple[type[tuple] | type[list], MemberFamily], ...]:
@@ -204,9 +220,18 @@ def _sequence_member_entries(
     return ((containers[0], family),) if family else ()
 
 
+def sequence_member_spec(
+    param_type: object,
+) -> tuple[type[tuple] | type[list], MemberFamily]:
+    entries = _sequence_member_entries(param_type)
+    if not entries:
+        raise TypeError(f"{param_type!r} is not a homogeneous MemberFamily sequence")
+    return entries[0]
+
+
 @dataclass
 class MemberFamilySequenceInfo(ParameterInfo):
-    """A homogeneous ``tuple[MemberFamily, ...]`` or ``list[MemberFamily]`` edited structurally per item."""
+    """Homogeneous ``tuple[MemberFamily, ...]`` or ``list[MemberFamily]`` edited per item."""
 
     @staticmethod
     def matches(param_type: type) -> bool:
