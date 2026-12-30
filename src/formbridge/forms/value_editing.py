@@ -340,19 +340,14 @@ def _member_type_hints(member: type) -> dict[str, object]:
         return {f.name: f.type for f in dataclass_fields(member)}
 
 
-def _is_dataclass_instance(value: object) -> bool:
-    cls = type(value)
-    return cls is not type and is_dataclass(cls)
-
-
 def migrate_member_instance(current: object, member: type) -> object:
     """Instantiate ``member``, carrying over any identically named and valid init fields from
     ``current``.
     """
-    if not (_is_dataclass_instance(current) and is_dataclass(member)):
+    if not (is_dataclass(current) and not isinstance(current, type) and is_dataclass(member)):
         return member()
     hints = _member_type_hints(member)
-    current_names = {f.name for f in dataclass_fields(current)}  # type: ignore[arg-type]
+    current_names = {f.name for f in dataclass_fields(current)}
     carried: dict[str, object] = {}
     init_fields = (f for f in dataclass_fields(member) if f.init and f.name in current_names)
     for target_field in init_fields:

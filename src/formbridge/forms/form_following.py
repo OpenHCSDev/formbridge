@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from types import NoneType
 from typing import TypeVar
 
 from objectstate import DottedFieldPath, ObjectState
@@ -158,7 +157,7 @@ class FollowedMemberGroupView(FollowedGroupView):
 
     def active_member_type(self) -> type | None:
         cls = type(self.field.value)
-        return None if issubclass(cls, NoneType) else cls
+        return next((member for _, member in self.concrete_member_choices() if member is cls), None)
 
     def selector_value_for(self, active: type | None, blank_sentinel: _T) -> type | _T:
         return active or blank_sentinel

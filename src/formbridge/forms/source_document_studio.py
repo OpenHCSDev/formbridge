@@ -7,10 +7,9 @@ Shared across ArrayPipe applications (OpenHCS, personal-model, DQDock) so any
 
 from __future__ import annotations
 
-from abc import abstractmethod
 from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar, Generic, TypeVar
+from typing import ClassVar
 
 from metaclass_registry.mro_dispatch import MroDispatch, handles
 from objectstate import ObjectState, semantic_values_equal, set_base_config_type
@@ -38,9 +37,6 @@ from formbridge.remote_host import (
 DEFAULT_STUDIO_STREAM_HOST = "127.0.0.1"
 DEFAULT_STUDIO_STREAM_PORT = 7791
 
-DocT = TypeVar("DocT", bound=SourceDocument)
-
-
 def resolve_endpoint_for_host(
     host: str,
     port: int,
@@ -56,7 +52,7 @@ def resolve_endpoint_for_host(
     return TransportEndpoint(host=clean_host, port=int(port), transport_mode=mode)
 
 
-class SourceDocumentController(Generic[DocT]):
+class SourceDocumentController:
     """Reactive controller synchronizing ``ObjectState[DocT]`` with zero-``exec`` ``pycodify``
     source.
     """
@@ -65,8 +61,8 @@ class SourceDocumentController(Generic[DocT]):
 
     def __init__(
         self,
-        document_type: type[DocT],
-        initial: DocT | None = None,
+        document_type: type[SourceDocument],
+        initial: SourceDocument | None = None,
         *,
         script_header: str = "",
     ) -> None:
@@ -78,23 +74,14 @@ class SourceDocumentController(Generic[DocT]):
             set_base_config_type(self.document_type)
         self.form_service = ParameterFormService()
         self.state = ObjectState(initial or self.document_type())
-        self._listeners: list[Callable[[DocT], None]] = []
-        self.state.on_resolved_changed(self._dispatch_change)
 
-    def _dispatch_change(self, _changed_paths: set[str]) -> None:
-        doc = self.current_document()
-        for callback in tuple(self._listeners):
-            callback(doc)
-
-    def on_document_changed(self, callback: Callable[[DocT], None]) -> None:
-        self._listeners.append(callback)
-
-    def off_document_changed(self, callback: Callable[[DocT], None]) -> None:
-        if callback in self._listeners:
-            self._listeners.remove(callback)
-
-    def current_document(self) -> DocT:
-        return self.state.to_resolved_object()  # type: ignore[return-value]
+    def current_document(self) -> SourceDocument:
+        resolved = self.state.to_resolved_object()
+        if not isinstance(resolved, self.document_type):
+            raise TypeError(
+                f"Expected {self.document_type.__name__}, got {type(resolved).__name__}"
+            )
+        return resolved
 
     def to_python_script(self) -> str:
         return self.current_document().to_source(
@@ -102,7 +89,7 @@ class SourceDocumentController(Generic[DocT]):
             clean_mode=True,
         )
 
-    def apply_python_script(self, source: str) -> DocT:
+    def apply_python_script(self, source: str) -> SourceDocument:
         parsed = self.document_type.from_source(source)
         current = self.current_document()
         for field_meta in self.document_type.assignment_fields():
@@ -112,7 +99,7 @@ class SourceDocumentController(Generic[DocT]):
                 self.state.update_parameter(field_meta.name, new_val)
         return self.current_document()
 
-    def reset_defaults(self) -> DocT:
+    def reset_defaults(self) -> SourceDocument:
         defaults = self.document_type()
         for field_meta in self.document_type.assignment_fields():
             self.state.update_parameter(
@@ -153,7 +140,7 @@ _ENDPOINT_HOST_CHOICE_APPLIER = _EndpointHostChoiceApplier()
 def _discover_endpoint_field_prefix(state: ObjectState) -> str:
     """Locate a declared ``EndpointConnectionSpec`` field on ``state`` nominally by type."""
     for path, decl in state.parameter_structure.declarations.items():
-        if "." not in path and resolve_annotated(decl.param_type) is EndpointConnectionSpec:
+        if "." not in path and EndpointConnectionSpec.matches_type(resolve_annotated(decl.param_type)):
             return path
     return ""
 
@@ -181,7 +168,6 @@ class EndpointStateHostController(HostPickerHost):
             service_namespace=service_namespace,
             state_root=profiles_dir,
         )
-        self.clipboard_text = ""
         ep = self._current_endpoint()
         self.last_status = (
             f"Connected to This machine ({ep.host}:{ep.port} · {ep.transport_mode.value})"
@@ -191,7 +177,6 @@ class EndpointStateHostController(HostPickerHost):
         return self._profiles
 
     def copy_to_clipboard(self, text: str) -> None:
-        self.clipboard_text = text
         self.last_status = f"Copied remediation command ({len(text)} chars)"
 
     def paste_profile(self, accept_json: Callable[[str], object]) -> None:
@@ -220,15 +205,13 @@ class EndpointStateHostController(HostPickerHost):
 
     def _current_endpoint(self) -> TransportEndpoint:
         if self._endpoint_prefix:
-            resolved = self.state.get_resolved_value(self._endpoint_prefix)
-            if isinstance(resolved, EndpointConnectionSpec):
-                port = int(resolved.port or self.default_port)
-                force_remote = resolved.transport_mode == TransportMode.TCP
-                return resolve_endpoint_for_host(
-                    str(resolved.host),
-                    port,
-                    force_remote=force_remote,
+            spec = EndpointConnectionSpec.coerce_optional(
+                self.state.get_resolved_value(self._endpoint_prefix)
+            )
+            if spec:
+                return spec.studio_transport_endpoint(
                     default_host=self.default_host,
+                    default_port=self.default_port,
                 )
         return resolve_endpoint_for_host(
             self.default_host,
@@ -257,23 +240,39 @@ class EndpointStateHostController(HostPickerHost):
         self.last_status = f"Connected to {label} ({ep.host}:{ep.port} · {ep.transport_mode.value})"
 
 
-class SourceDocumentStudioUiMixin(Generic[DocT]):
-    """Shared action and codegen sync behavior for Qt and Textual ``SourceDocument`` Studios."""
+class SourceDocumentStudioView:
+    """Shared reactive codegen & status behavior for Qt, Textual, and headless ``SourceDocument`` Studios."""
 
-    controller: SourceDocumentController[DocT]
+    controller: SourceDocumentController
     host_controller: EndpointStateHostController
+    _headless_script_text: str = ""
+    _headless_status_text: str = ""
 
-    @abstractmethod
     def current_script_editor_text(self) -> str:
         """Read current Python source from the frontend's code editor widget."""
+        return self._headless_script_text
 
-    @abstractmethod
     def set_script_editor_text(self, source: str) -> None:
         """Write updated Python source into the frontend's code editor widget."""
+        self._headless_script_text = source
 
-    @abstractmethod
     def set_status_banner(self, message: str) -> None:
         """Display a transient status or validation message."""
+        self._headless_status_text = message
+
+    def status_banner_text(self) -> str:
+        """Return the latest status banner text recorded on the surface."""
+        return self._headless_status_text
+
+    def _handle_studio_state_change(self, _changed_paths: set[str]) -> None:
+        self.sync_view_from_state()
+
+    def bind_studio_state(self) -> None:
+        self.controller.state.on_resolved_changed(self._handle_studio_state_change)
+        self.sync_view_from_state()
+
+    def unbind_studio_state(self) -> None:
+        self.controller.state.off_resolved_changed(self._handle_studio_state_change)
 
     def sync_view_from_state(self) -> None:
         self.set_script_editor_text(self.controller.to_python_script())
@@ -298,3 +297,13 @@ class SourceDocumentStudioUiMixin(Generic[DocT]):
         self.set_status_banner(
             f"Reset {self.controller.document_type.__name__} to declared defaults"
         )
+
+
+__all__ = [
+    "DEFAULT_STUDIO_STREAM_HOST",
+    "DEFAULT_STUDIO_STREAM_PORT",
+    "EndpointStateHostController",
+    "SourceDocumentController",
+    "SourceDocumentStudioView",
+    "resolve_endpoint_for_host",
+]

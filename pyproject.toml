@@ -71,4 +71,4 @@ target-version = "py311"
 select = ["E", "F", "I", "N", "W", "UP"]
 
 [tool.nominal-refactor-advisor]
-public-modules = ["formbridge.connection", "formbridge.bridge.dto", "formbridge.remote_host", "formbridge.remote_studio"]
+public-modules = ["formbridge.connection", "formbridge.bridge.dto", "formbridge.remote_host", "formbridge.remote_studio", "formbridge.forms.source_document_studio"]
