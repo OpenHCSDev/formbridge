@@ -184,6 +184,11 @@ class EndpointObservationSnapshot:
             if (response := observation.response) is not None
         )
 
+    def live_detail(self, unit_label: str = "live servers") -> str:
+        """Summary count of responsive live endpoints for host switcher rows."""
+        live_count = len(self.responses)
+        return f"{live_count} {unit_label}" if live_count > 0 else ""
+
     @property
     def startup_observations(self) -> tuple[StartingEndpointObservation, ...]:
         """Project startup rows from the endpoint authority."""

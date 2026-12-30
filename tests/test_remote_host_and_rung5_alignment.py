@@ -130,7 +130,7 @@ def test_local_host_row_harmonizes_with_endpoint_observation_snapshot() -> None:
         server_role=ServerRole.EXECUTION,
     )
     snapshot = EndpointObservationSnapshot.from_responses((pong,))
-    row = LocalHostRow.from_endpoint_snapshot(snapshot)
+    row = LocalHostRow(detail=snapshot.live_detail())
     assert row.label() == "This machine · 1 live servers"
     assert row.rewrite_arguments(("openhcs", "--connection-profile", "/old.json")) == ("openhcs",)
 
@@ -363,3 +363,166 @@ def test_rung5_declared_family_roundtrip_p65_p66_p68() -> None:
     assert isinstance(policy_info, MemberFamilyInfo)
     cls_info = ParameterInfo.create("policy_cls", type[_SamplePolicy], reconstructed.policy_cls)
     assert cls_info.current_value is _WarmupPolicy
+
+
+
+@dataclass(frozen=True)
+class _SampleRemoteStudioConfig(DeclaredRecord):
+    learning_rate: float = 1e-3
+    batch_size: int = 32
+    use_amp: bool = True
+    optimizer: str = "adamw"
+
+
+def test_formgen_remote_service_and_thin_client_roundtrip_and_observation() -> None:
+    from arraybridge.wire_frame import ArrayWireFrame, ArrayWireHeader, ZlibArrayWireCompression
+    from zmqruntime.transfer import RemoteStreamTransferPayload
+
+    from formbridge.remote_studio import (
+        CallableStudioRunController,
+        FormGenRemoteClient,
+        FormGenRemoteService,
+        StudioFramesObservationView,
+        StudioRunPhase,
+        StudioRunStatusResult,
+    )
+
+    def _start_run(
+        cfg: _SampleRemoteStudioConfig,
+        svc: FormGenRemoteService[_SampleRemoteStudioConfig],
+        label: str,
+    ) -> StudioRunStatusResult:
+        return svc.publish_run_status(
+            run_id=label or "run-001",
+            phase=StudioRunPhase.RUNNING,
+            progress_fraction=0.25,
+            status_line=f"Training batch={cfg.batch_size} lr={cfg.learning_rate}",
+            metrics={"loss": 0.42},
+        )
+
+    def _cancel_run(
+        run_id: str,
+        svc: FormGenRemoteService[_SampleRemoteStudioConfig],
+    ) -> StudioRunStatusResult:
+        return svc.publish_run_status(
+            run_id=run_id,
+            phase=StudioRunPhase.CANCELLED,
+            progress_fraction=0.25,
+            status_line="Cancelled by user",
+        )
+
+    service = FormGenRemoteService(
+        _SampleRemoteStudioConfig(),
+        title="Personal Model Remote Studio",
+        run_controller=CallableStudioRunController(start_fn=_start_run, cancel_fn=_cancel_run),
+    )
+    client = FormGenRemoteClient(service.local_access())
+
+    # 1. FieldCodec-derived StudioFieldProjection schema & typed ObjectState binding
+    typed_state, initial_form = client.bind_typed_object_state(_SampleRemoteStudioConfig)
+    assert initial_form.title == "Personal Model Remote Studio"
+    assert typed_state.get_current_values()["batch_size"] == 32
+    by_path = {proj.field_path: proj for proj in initial_form.fields}
+    assert by_path["batch_size"].value_schema == {"type": "integer"}
+    assert by_path["use_amp"].value_schema == {"type": "boolean"}
+
+    # 2. Mutate fields & verify typed ObjectState + source roundtrip
+    mutated = client.mutate_fields({"batch_size": 64, "learning_rate": 0.0025})
+    assert "batch_size" in mutated.dirty_paths
+    typed_cfg = client.decode_typed_config(_SampleRemoteStudioConfig, mutated)
+    assert typed_cfg.batch_size == 64
+    assert typed_cfg.learning_rate == 0.0025
+
+    restored = client.apply_source('{"learning_rate": 0.0005, "batch_size": 16, "use_amp": false, "optimizer": "sgd"}')
+    typed_restored = client.decode_typed_config(_SampleRemoteStudioConfig, restored)
+    assert typed_restored.batch_size == 16
+    assert typed_restored.use_amp is False
+    assert typed_restored.optimizer == "sgd"
+
+    # 3. Run lifecycle + pure-Python ArrayWireFrame push streaming (zero NumPy required to read raw_bytes)
+    started = client.start_run(run_label="exp-42")
+    assert started.run_id == "exp-42"
+    assert started.phase is StudioRunPhase.RUNNING
+    assert started.metrics["loss"] == 0.42
+
+    hdr = ArrayWireHeader(
+        shape=(4, 4),
+        dtype="|u1",
+        itemsize=1,
+        compression=ZlibArrayWireCompression,
+    )
+    raw_pixels = bytes(range(16))
+    wire_frame = ArrayWireFrame(
+        header=hdr,
+        payload=ZlibArrayWireCompression.encode_bytes(raw_pixels),
+    )
+    service.publish_transfer_channels(
+        {"preview_rgb": RemoteStreamTransferPayload.from_wire_frame(wire_frame)},
+        step_label="step-100",
+    )
+    frames_batch = client.get_frames()
+    assert frames_batch.step_label == "step-100"
+    assert len(frames_batch.channels) == 1
+    assert frames_batch.channels[0].channel == "preview_rgb"
+    assert frames_batch.channels[0].transfer.shape_tuple() == (4, 4)
+    assert frames_batch.channels[0].transfer.raw_bytes() == raw_pixels
+
+    cancelled = client.cancel_run()
+    assert cancelled.phase is StudioRunPhase.CANCELLED
+
+    # 4. Verify ObservationService pushes StudioFramesObservationView snapshots
+    rev = service.current_revision()
+    assert str(StudioFramesObservationView.selection_key()) in rev.snapshots
+
+
+_ANDROID_BLOCKED: frozenset[str] = frozenset(
+    {"_posixshmem", "_multiprocessing", "zmq", "psutil", "portalocker", "numpy", "torch", "PySide6", "textual"}
+)
+
+
+class _FormbridgeAndroidBlocker:
+    def find_spec(self, fullname: str, path: object = None, target: object = None) -> None:
+        del path, target
+        top = fullname.split(".")[0]
+        if fullname in _ANDROID_BLOCKED or top in _ANDROID_BLOCKED:
+            raise ModuleNotFoundError(f"Blocked on Android thin client: {fullname}")
+        return None
+
+
+def _run_formbridge_android_sandbox_probe() -> int:
+    import importlib
+    import sys
+
+    for loaded in tuple(sys.modules):
+        if loaded in _ANDROID_BLOCKED or loaded.split(".")[0] in _ANDROID_BLOCKED:
+            del sys.modules[loaded]
+    sys.meta_path.insert(0, _FormbridgeAndroidBlocker())  # type: ignore[arg-type]
+
+    for mod_name in (
+        "formbridge",
+        "formbridge.connection",
+        "formbridge.remote_host",
+        "formbridge.remote_studio",
+    ):
+        importlib.import_module(mod_name)
+    return 0
+
+
+def test_formbridge_remote_modules_import_under_android_thin_client_blocker() -> None:
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        (sys.executable, "-B", __file__, "--formbridge-android-probe"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"formbridge Android sandbox import failed:\n{proc.stderr or proc.stdout}"
+
+
+if __name__ == "__main__":
+    import sys as _sys
+
+    if "--formbridge-android-probe" in _sys.argv[1:]:
+        raise SystemExit(_run_formbridge_android_sandbox_probe())
