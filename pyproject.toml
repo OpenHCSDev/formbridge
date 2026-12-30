@@ -27,6 +27,7 @@ dependencies = [
     "annotated-types>=0.7.0",
     "docutils>=0.20",
     "metaclass-registry>=0.5.6",
+    "pycodify>=0.2.1",
     "objectstate>=5.0.7",
     "psutil>=5.9",
     "python-introspect>=0.5.3",

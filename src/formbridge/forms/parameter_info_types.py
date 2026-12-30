@@ -5,7 +5,8 @@ inline factories specialize dataclasses without changing their value identity.
 """
 
 from abc import ABCMeta
-from collections.abc import Callable
+from collections.abc import Callable, Sequence as SequenceABC
+from typing import get_args, get_origin
 from dataclasses import dataclass, is_dataclass
 
 from objectstate.lazy_factory import get_base_type_for_lazy
@@ -181,3 +182,46 @@ class InlineDataclassWidgetInfo(DirectDataclassInfo):
         if factory is None:
             raise ValueError(f"No inline dataclass widget registered for {self.type!r}")
         return factory
+
+
+
+def _sequence_member_entries(
+    param_type: object,
+) -> tuple[tuple[type[tuple] | type[list], MemberFamily], ...]:
+    resolved = resolve_annotated(param_type)
+    origin = get_origin(resolved)
+    args = get_args(resolved)
+    containers: tuple[type[tuple] | type[list], ...] = ()
+    if origin is list and len(args) == 1:
+        containers = (list,)
+    elif (origin is SequenceABC and len(args) == 1) or (
+        origin is tuple and len(args) == 2 and args[1] is Ellipsis
+    ):
+        containers = (tuple,)
+    if not containers:
+        return ()
+    family = MemberFamily.declared_by(resolve_annotated(args[0]))
+    return ((containers[0], family),) if family else ()
+
+
+@dataclass
+class MemberFamilySequenceInfo(ParameterInfo):
+    """A homogeneous ``tuple[MemberFamily, ...]`` or ``list[MemberFamily]`` edited structurally per item."""
+
+    @staticmethod
+    def matches(param_type: type) -> bool:
+        return bool(_sequence_member_entries(param_type))
+
+    @property
+    def container_type(self) -> type[tuple] | type[list]:
+        entries = _sequence_member_entries(self.type)
+        if not entries:
+            raise TypeError(f"{self.type!r} is not a homogeneous MemberFamily sequence")
+        return entries[0][0]
+
+    @property
+    def member_family(self) -> MemberFamily:
+        entries = _sequence_member_entries(self.type)
+        if not entries:
+            raise TypeError(f"{self.type!r} does not declare a sequence member family")
+        return entries[0][1]

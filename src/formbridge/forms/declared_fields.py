@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, is_dataclass
 from functools import cached_property, singledispatch
+import inspect
 from inspect import cleandoc
 from typing import Annotated, ClassVar, Optional, Self, TypeVar, get_args, get_origin
 
@@ -19,6 +20,7 @@ from objectstate import DottedFieldPath, ObjectState
 from python_introspect import (
     ParameterInfo,
     UnifiedParameterAnalyzer,
+    declared_annotation_choices,
     optional_member_type,
     resolve_annotated,
     resolve_optional,
@@ -137,8 +139,11 @@ def declarations(annotation: object) -> Iterator[object]:
     elif optional_member_type(annotation) is not None:
         yield Optional
     else:
+        for choices in (declared_annotation_choices(annotation),) if bool(declared_annotation_choices(annotation)) else ():
+            assert choices
+            yield from metadata_declarations(choices)
         declared = get_origin(annotation) or annotation
-        yield from declared.__mro__[:-1] if isinstance(declared, type) else (declared,)
+        yield from declared.__mro__[:-1] if inspect.isclass(declared) else (declared,)
 
 
 @dataclass(frozen=True)
