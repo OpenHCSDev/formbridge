@@ -46,6 +46,9 @@ qt = [
     "PySide6>=6.5",
     "pyqt-reactive>=0.11.0",
 ]
+textual = [
+    "textual>=1.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/OpenHCSDev/formbridge"
