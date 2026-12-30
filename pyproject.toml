@@ -26,12 +26,12 @@ keywords = ["forms", "reactive", "dataclass", "ui-bridge", "headless"]
 dependencies = [
     "annotated-types>=0.7.0",
     "docutils>=0.20",
-    "metaclass-registry>=0.4.0",
+    "metaclass-registry>=0.5.6",
     "objectstate>=5.0.0",
     "psutil>=5.9",
-    "python-introspect>=0.5.1",
+    "python-introspect>=0.5.3",
     "pyzmq>=22.0",
-    "zmqruntime>=0.7.0",
+    "zmqruntime>=0.8.0",
 ]
 
 [project.optional-dependencies]
@@ -69,4 +69,4 @@ target-version = "py311"
 select = ["E", "F", "I", "N", "W", "UP"]
 
 [tool.nominal-refactor-advisor]
-public-modules = ["formbridge.connection", "formbridge.bridge.dto", "formbridge.remote_host"]
+public-modules = ["formbridge.connection", "formbridge.bridge.dto", "formbridge.remote_host", "formbridge.remote_studio"]

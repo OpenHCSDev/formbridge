@@ -30,7 +30,6 @@ from zmqruntime.remote_access import (
     UiConnectionProfile,
 )
 
-from formbridge.services.zmq_server_scan_service import EndpointObservationSnapshot
 
 DEFAULT_PROFILE_FLAG = "--connection-profile"
 HOST_SWITCHER_INITIAL_PROMPT = "Open a host · probing peers · Esc returns"
@@ -343,19 +342,6 @@ class LocalHostRow(HostChoiceRow):
     title: str = "This machine"
     detail: str = ""
 
-    @classmethod
-    def from_endpoint_snapshot(
-        cls,
-        snapshot: EndpointObservationSnapshot,
-        *,
-        title: str = "This machine",
-        unit_label: str = "live servers",
-    ) -> LocalHostRow:
-        """Harmonize ``EndpointObservationSnapshot`` live local heartbeats with ``HostListing``."""
-        live_count = len(snapshot.responses)
-        detail = f"{live_count} {unit_label}" if live_count > 0 else ""
-        return cls(title=title, detail=detail)
-
     def label(self) -> str:
         return f"{self.title} · {self.detail}" if self.detail else self.title
 
@@ -504,6 +490,12 @@ class HostListing:
     def forget(self, row: HostPickerRow) -> None:
         row.remove()
         self.relist()
+
+    def paste_profile_json(self, raw_json: str) -> PastedProfileOutcome:
+        """Validate, persist, and open a pasted ``UiConnectionProfile`` JSON payload, then refresh listed rows."""
+        outcome = self.picker_host().hold_pasted_profile_text(raw_json)
+        self.relist()
+        return outcome
 
     def say_discovery(self, found_count: int) -> None:
         del found_count
