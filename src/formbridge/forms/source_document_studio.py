@@ -16,7 +16,8 @@ from metaclass_registry.mro_dispatch import MroDispatch, handles
 from objectstate import ObjectState, semantic_values_equal, set_base_config_type
 from objectstate.config import get_base_config_type
 from pycodify import SourceDocument
-from zmqruntime import TransportEndpoint, TransportMode
+from zmqruntime.transport import TransportEndpoint
+from zmqruntime.transport_modes import TransportMode
 from zmqruntime.remote_access import (
     DiscoveredPeer,
     HeldUiProfiles,
@@ -256,10 +257,10 @@ class EndpointStateHostController(HostPickerHost):
         self.last_status = f"Connected to {label} ({ep.host}:{ep.port} · {ep.transport_mode.value})"
 
 
-class SourceDocumentStudioUiMixin:
+class SourceDocumentStudioUiMixin(Generic[DocT]):
     """Shared action and codegen sync behavior for Qt and Textual ``SourceDocument`` Studios."""
 
-    controller: SourceDocumentController[SourceDocument]
+    controller: SourceDocumentController[DocT]
     host_controller: EndpointStateHostController
 
     @abstractmethod
