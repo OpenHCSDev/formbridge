@@ -11,12 +11,14 @@ from formbridge.services.system_metrics_sampler import (
     BackgroundMetricPoller,
     CpuMetrics,
     GpuMetrics,
-    GpuTemperatureSampling,
     MemoryMetrics,
     PersistentNvidiaSmiPoller,
     PollingCadence,
     SystemMetrics,
     SystemMetricsSampler,
+)
+from formbridge.services.system_monitor_config import (
+    GpuTemperatureSampling,
     SystemMetricsSamplerConfig,
 )
 

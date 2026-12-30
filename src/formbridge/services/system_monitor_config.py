@@ -2,13 +2,67 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum, StrEnum
 
 from python_introspect import validate_annotated_dataclass
 from zmqruntime.config import PositiveFloat, PositiveInteger
 
-from formbridge.services.system_metrics_sampler import SystemMetricsSamplerConfig
+
+class GpuTemperatureSampling(Enum):
+    """Closed GPU-temperature sampling policy with member-owned projection."""
+
+    def __new__(
+        cls,
+        enabled: bool,
+        projector: Callable[[float], float],
+    ) -> GpuTemperatureSampling:
+        member = object.__new__(cls)
+        member._value_ = enabled
+        member._projector = projector
+        return member
+
+    ENABLED = (True, lambda temperature: temperature)
+    DISABLED = (False, lambda _temperature: 0.0)
+
+    def project(self, temperature: float) -> float:
+        """Apply this member's temperature leaf."""
+
+        return self._projector(temperature)
+
+
+@dataclass(frozen=True, slots=True)
+class SystemMetricsSamplerConfig:
+    """Typed policy for expensive system metric providers.
+
+    Args:
+        enable_gpu_monitoring: Sample GPU utilization and memory metrics when
+            enabled; disabling this avoids GPU provider and process discovery.
+        gpu_temperature_monitoring: Include GPU temperature in GPU samples when
+            GPU monitoring is enabled.
+        cpu_frequency_monitoring: Sample the current CPU frequency through a
+            cached background probe.
+        gpu_refresh_seconds: Positive interval in seconds between GPU samples.
+        cpu_frequency_refresh_seconds: Positive interval in seconds between CPU
+            frequency samples.
+    """
+
+    enable_gpu_monitoring: bool = True
+    gpu_temperature_monitoring: bool = True
+    cpu_frequency_monitoring: bool = True
+    gpu_refresh_seconds: PositiveFloat = 1.0
+    cpu_frequency_refresh_seconds: PositiveFloat = 5.0
+
+    def __post_init__(self) -> None:
+        validate_annotated_dataclass(self)
+
+    @property
+    def gpu_temperature_sampling(self) -> GpuTemperatureSampling:
+        """Return the nominal policy selected by the editable boolean leaf."""
+
+        return GpuTemperatureSampling(self.gpu_temperature_monitoring)
+
 
 
 class PerformanceGraphColor(StrEnum):

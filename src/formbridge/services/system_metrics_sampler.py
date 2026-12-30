@@ -9,11 +9,11 @@ import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import Enum
 from typing import Generic, TypeVar
 
 import psutil
 from formbridge.contracts import RegistryKeyMixin
+from formbridge.services.system_monitor_config import GpuTemperatureSampling, SystemMetricsSamplerConfig
 from metaclass_registry import AutoRegisterMeta
 from python_introspect import validate_annotated_dataclass
 from zmqruntime.config import PositiveFloat
@@ -75,28 +75,6 @@ class PollingCadence:
         """Return the cadence for command-line pollers in milliseconds."""
 
         return max(100, int(self.seconds * 1000))
-
-
-class GpuTemperatureSampling(Enum):
-    """Closed GPU-temperature sampling policy with member-owned projection."""
-
-    def __new__(
-        cls,
-        enabled: bool,
-        projector: Callable[[float], float],
-    ) -> GpuTemperatureSampling:
-        member = object.__new__(cls)
-        member._value_ = enabled
-        member._projector = projector
-        return member
-
-    ENABLED = (True, lambda temperature: temperature)
-    DISABLED = (False, lambda _temperature: 0.0)
-
-    def project(self, temperature: float) -> float:
-        """Apply this member's temperature leaf."""
-
-        return self._projector(temperature)
 
 
 class BackgroundPollerABC(RegistryKeyMixin, ABC, metaclass=AutoRegisterMeta):
@@ -186,38 +164,6 @@ class BackgroundMetricPoller(BackgroundPollerABC, Generic[MetricT]):
                 with self._lock:
                     self._value = value
             self._stop_event.wait(self.cadence.seconds)
-
-
-@dataclass(frozen=True, slots=True)
-class SystemMetricsSamplerConfig:
-    """Typed policy for expensive system metric providers.
-
-    Args:
-        enable_gpu_monitoring: Sample GPU utilization and memory metrics when
-            enabled; disabling this avoids GPU provider and process discovery.
-        gpu_temperature_monitoring: Include GPU temperature in GPU samples when
-            GPU monitoring is enabled.
-        cpu_frequency_monitoring: Sample the current CPU frequency through a
-            cached background probe.
-        gpu_refresh_seconds: Positive interval in seconds between GPU samples.
-        cpu_frequency_refresh_seconds: Positive interval in seconds between CPU
-            frequency samples.
-    """
-
-    enable_gpu_monitoring: bool = True
-    gpu_temperature_monitoring: bool = True
-    cpu_frequency_monitoring: bool = True
-    gpu_refresh_seconds: PositiveFloat = 1.0
-    cpu_frequency_refresh_seconds: PositiveFloat = 5.0
-
-    def __post_init__(self) -> None:
-        validate_annotated_dataclass(self)
-
-    @property
-    def gpu_temperature_sampling(self) -> GpuTemperatureSampling:
-        """Return the nominal policy selected by the editable boolean leaf."""
-
-        return GpuTemperatureSampling(self.gpu_temperature_monitoring)
 
 
 @dataclass(frozen=True, slots=True)
