@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from formbridge.services import system_metrics_sampler
+from formbridge.services.system_monitor_config import GpuTemperatureSampling
 from formbridge.utils import log_highlight_client
 
 
@@ -53,7 +54,7 @@ def test_system_metric_helpers_use_background_process_policy(monkeypatch) -> Non
     assert system_metrics_sampler.get_cpu_freq_mhz() == 2400
     system_metrics_sampler.PersistentNvidiaSmiPoller(
         cadence=system_metrics_sampler.PollingCadence(1.0),
-        temperature_sampling=(system_metrics_sampler.GpuTemperatureSampling.ENABLED),
+        temperature_sampling=(GpuTemperatureSampling.ENABLED),
     ).start()
 
     assert check_output_calls[0]["creationflags"] == 73
