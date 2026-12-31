@@ -32,6 +32,32 @@ class EndpointConnectionSpec(AgentDataclassCliRequest):
     def __post_init__(self) -> None:
         validate_annotated_dataclass(self)
 
+    @classmethod
+    def matches_type(cls, candidate: object) -> bool:
+        return candidate is cls
+
+    @classmethod
+    def coerce_optional(cls, candidate: object) -> EndpointConnectionSpec | None:
+        return candidate if isinstance(candidate, cls) else None
+
+    def studio_transport_endpoint(
+        self,
+        *,
+        default_host: str,
+        default_port: int,
+    ) -> TransportEndpoint:
+        clean_host = str(self.host).strip() or default_host
+        resolved_port = int(self.port or default_port)
+        mode = self.transport_mode
+        if not mode:
+            is_local = TransportMode.TCP.declaration.endpoint_is_local(clean_host, resolved_port)
+            mode = TransportMode.IPC if is_local else TransportMode.TCP
+        return TransportEndpoint(
+            host=clean_host,
+            port=resolved_port,
+            transport_mode=mode,
+        )
+
     def require_port(self, purpose: str) -> int:
         if self.port is None:
             raise ValueError(f"{purpose} requires an explicit port.")
