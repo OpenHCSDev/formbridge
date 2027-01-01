@@ -72,10 +72,10 @@ class ModalInputMode(InputMode):
         return (binding,)
 
 
-class KeyDeclarationType(ABCMeta):
+class KeyType(ABCMeta):
     """A key-declaring class, including declarations supplied by a metaclass."""
 
-    def permits_key_overlap(cls, other: KeyDeclarationType) -> bool:
+    def permits_key_overlap(cls, other: KeyType) -> bool:
         """An explicitly declared alternative may share this declaration's key."""
         return False
 
@@ -113,18 +113,18 @@ class KeyInvocation(ABC):
     def permits_invocation_overlap(self, other: KeyInvocation) -> bool:
         return False
 
-    def overlaps_declaration(self, other: KeyDeclarationType) -> bool:
+    def overlaps_declaration(self, other: KeyType) -> bool:
         return False
 
 
 class KeyTitle:
     """Human text derived from the declaration rather than a second title roster."""
 
-    def __get__(self, instance: object, owner: type[KeyDeclaration]) -> str:
+    def __get__(self, instance: object, owner: type[Key]) -> str:
         return owner.default_title()
 
 
-class KeyDeclaration(KeyInvocation, Generic[NodeT], metaclass=KeyDeclarationType):
+class Key(KeyInvocation, Generic[NodeT], metaclass=KeyType):
     """Shared metadata for application actions and native editor commands.
 
     Each provider retains its existing family registry. This view discovers the
@@ -133,11 +133,11 @@ class KeyDeclaration(KeyInvocation, Generic[NodeT], metaclass=KeyDeclarationType
 
     title = KeyTitle()
     system: ClassVar[bool] = False
-    _declared: ClassVar[list[type[KeyDeclaration]]] = []
+    _declared: ClassVar[list[type[Key]]] = []
 
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
-        KeyDeclaration._declared.append(cls)
+        Key._declared.append(cls)
 
     @classmethod
     def default_title(cls) -> str:
@@ -171,7 +171,7 @@ class KeyDeclaration(KeyInvocation, Generic[NodeT], metaclass=KeyDeclarationType
     def permits_invocation_overlap(self, other: KeyInvocation) -> bool:
         return other.overlaps_declaration(type(self))
 
-    def overlaps_declaration(self, other: KeyDeclarationType) -> bool:
+    def overlaps_declaration(self, other: KeyType) -> bool:
         return type(self).permits_key_overlap(other)
 
     @abstractmethod
@@ -182,9 +182,9 @@ class KeyDeclaration(KeyInvocation, Generic[NodeT], metaclass=KeyDeclarationType
         return inspect.cleandoc(cls.__doc__ or "")
 
     @classmethod
-    def declarations(cls) -> Iterator[type[KeyDeclaration]]:
+    def declarations(cls) -> Iterator[type[Key]]:
         """Project each key family from the declaration owner's registry."""
-        return (member for member in KeyDeclaration._declared
+        return (member for member in Key._declared
                 if issubclass(member, cls) and not inspect.isabstract(member))
 
 

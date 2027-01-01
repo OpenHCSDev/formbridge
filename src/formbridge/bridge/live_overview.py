@@ -11,7 +11,7 @@ from python_introspect import project_dataclass, to_jsonable
 from formbridge.bridge.contracts import (
     UiBridgeSnapshotProviderABC,
     UiLiveOverviewContributorIdentity,
-    UiOwnedStateSurfaceDeclaration,
+    UiOwnedStateSurface,
     UiStateSurfaceProviderABC,
     UiStateSurfaceProviderIdentity,
 )
@@ -39,7 +39,7 @@ class UiLiveOverviewStateSurfaceProvider(UiStateSurfaceProviderABC):
         *,
         registry: UiBridgeSurfaceRegistry,
         snapshot_provider: UiBridgeSnapshotProviderABC,
-        declaration: UiOwnedStateSurfaceDeclaration,
+        declaration: UiOwnedStateSurface,
         identity: UiStateSurfaceProviderIdentity,
     ) -> None:
         self._registry = registry

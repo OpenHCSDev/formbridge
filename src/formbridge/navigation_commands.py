@@ -9,7 +9,7 @@ from typing import ClassVar
 from formbridge.key_declarations import (
     DeclaredKey,
     DownKey,
-    KeyDeclaration,
+    Key,
     LeftKey,
     RightKey,
     UndecodedKey,
@@ -28,7 +28,7 @@ class NavigationTarget:
         return command.apply(self)
 
 
-class NavigationCommand(KeyDeclaration[NavigationTarget]):
+class NavigationCommand(Key[NavigationTarget]):
     """A list command owns its keys; controls own the operation it requests."""
 
     keys: ClassVar[tuple[str, ...]] = ()

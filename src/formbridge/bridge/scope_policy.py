@@ -9,7 +9,7 @@ from typing import ClassVar
 from metaclass_registry import AutoRegisterMeta
 
 from formbridge.bridge.dto import UiObjectStateScopeVisibility
-from formbridge.bridge.identities import UiStableWindowIdentityDeclaration
+from formbridge.bridge.identities import UiStableWindowIdentity
 
 
 class HiddenObjectStateScope(ABC, metaclass=AutoRegisterMeta):
@@ -40,4 +40,4 @@ class ObjectStateScopeVisibility:
 
     @staticmethod
     def has_agent_alias(scope_id: str) -> bool:
-        return UiStableWindowIdentityDeclaration.window_id_for_manager_scope(scope_id) != scope_id
+        return UiStableWindowIdentity.window_id_for_manager_scope(scope_id) != scope_id

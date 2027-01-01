@@ -8,7 +8,7 @@ from typing import ClassVar
 from metaclass_registry import AutoRegisterMeta
 
 
-class UiBridgeIdentityDeclaration(ABC, metaclass=AutoRegisterMeta):
+class UiBridgeIdentity(ABC, metaclass=AutoRegisterMeta):
     """Registered identity for stable agent-facing UI bridge objects."""
 
     __registry_key__ = "value"
@@ -23,7 +23,20 @@ class UiBridgeIdentityDeclaration(ABC, metaclass=AutoRegisterMeta):
         return cls.value
 
 
-class UiStableWindowIdentityDeclaration(UiBridgeIdentityDeclaration):
+    widget_identity: ClassVar[type[UiBridgeIdentity] | None] = None
+
+    @classmethod
+    def action_provider_id(cls) -> str:
+        """Return the stable action-provider id for this widget."""
+        return f"{cls.require_value()}.actions"
+
+    @classmethod
+    def widget_id(cls) -> str:
+        if cls.widget_identity is None:
+            raise ValueError(f"{cls.__name__} does not declare a widget identity.")
+        return cls.widget_identity.require_value()
+
+class UiStableWindowIdentity(UiBridgeIdentity):
     """Registered identity and presentation for a stable public UI window."""
 
     title: ClassVar[str | None] = None
@@ -34,7 +47,7 @@ class UiStableWindowIdentityDeclaration(UiBridgeIdentityDeclaration):
     def window_id_for_manager_scope(manager_scope_id: str) -> str:
         """The agent-facing window id of one window-manager scope."""
 
-        for declaration in UiStableWindowIdentityDeclaration.declaration_types():
+        for declaration in UiStableWindowIdentity.declaration_types():
             if declaration.manager_scope_alias == manager_scope_id:
                 return declaration.require_value()
         return manager_scope_id
@@ -45,7 +58,7 @@ class UiStableWindowIdentityDeclaration(UiBridgeIdentityDeclaration):
 
         aliases = tuple(
             declaration.manager_scope_alias
-            for declaration in UiStableWindowIdentityDeclaration.declaration_types()
+            for declaration in UiStableWindowIdentity.declaration_types()
             if declaration.value == window_id
             and declaration.manager_scope_alias is not None
             and declaration.manager_scope_alias != window_id
@@ -56,7 +69,7 @@ class UiStableWindowIdentityDeclaration(UiBridgeIdentityDeclaration):
     def manager_scope_for_window_id(window_id: str) -> str:
         """The window-manager scope one agent-facing window is opened under."""
 
-        for declaration in UiStableWindowIdentityDeclaration.declaration_types():
+        for declaration in UiStableWindowIdentity.declaration_types():
             if declaration.value == window_id and declaration.manager_scope_alias is not None:
                 return declaration.manager_scope_alias
         return window_id
@@ -76,7 +89,7 @@ class UiStableWindowIdentityDeclaration(UiBridgeIdentityDeclaration):
     @classmethod
     def declaration_types(
         cls,
-    ) -> tuple[type[UiStableWindowIdentityDeclaration], ...]:
+    ) -> tuple[type[UiStableWindowIdentity], ...]:
         """Project the complete stable-window family from the identity registry."""
 
         return tuple(
@@ -90,44 +103,22 @@ class UiStableWindowIdentityDeclaration(UiBridgeIdentityDeclaration):
         )
 
 
-class UiWidgetIdentityDeclaration(UiBridgeIdentityDeclaration):
-    """Registered widget identity declaration."""
-
-    @classmethod
-    def action_provider_id(cls) -> str:
-        """Return the stable action-provider id for this widget."""
-        return f"{cls.require_value()}.actions"
-
-
-class UiStableWidgetIdentityDeclaration(
-    UiWidgetIdentityDeclaration,
-    UiStableWindowIdentityDeclaration,
+class UiStableWidgetIdentity(
+    UiStableWindowIdentity,
 ):
     """Stable public window whose content is also a registered UI widget."""
 
 
-class UiCodeDocumentIdentityDeclaration(UiBridgeIdentityDeclaration):
-    """Registered code document identity declaration owned by one widget."""
-
-    widget_identity: ClassVar[type[UiWidgetIdentityDeclaration] | None] = None
-
-    @classmethod
-    def widget_id(cls) -> str:
-        if cls.widget_identity is None:
-            raise ValueError(f"{cls.__name__} does not declare a widget identity.")
-        return cls.widget_identity.require_value()
-
-
-class UiStateSurfaceIdentityDeclarationBase(UiBridgeIdentityDeclaration):
+class UiStateSurfaceIdentityBase(UiBridgeIdentity):
     """Registered protocol identity for one UI state surface.
 
     Widget ownership and presentation metadata live on the owning widget class.
     """
 
 
-class ManagedWindowWidgetIdentity(UiWidgetIdentityDeclaration):
+class ManagedWindowWidgetIdentity(UiBridgeIdentity):
     value = "managed_window"
 
 
-class UiLiveOverviewStateSurfaceIdentityDeclaration(UiStateSurfaceIdentityDeclarationBase):
+class UiLiveOverviewStateSurfaceIdentity(UiStateSurfaceIdentityBase):
     value = "ui_live_overview.state"

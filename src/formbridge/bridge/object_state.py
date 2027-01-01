@@ -25,7 +25,7 @@ from formbridge.bridge.dto import (
     UiObjectStateValuePreview,
     UiSemanticAddress,
 )
-from formbridge.bridge.identities import UiStableWindowIdentityDeclaration
+from formbridge.bridge.identities import UiStableWindowIdentity
 from formbridge.contracts import SCHEMA_VERSION, AgentError
 from formbridge.forms.parameter_form_service import ParameterFormService
 
@@ -47,7 +47,7 @@ def agent_object_state_scope_id(scope_id: str | None) -> str | None:
 
     if scope_id is None:
         return None
-    return UiStableWindowIdentityDeclaration.window_id_for_manager_scope(scope_id)
+    return UiStableWindowIdentity.window_id_for_manager_scope(scope_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +121,7 @@ class ObjectStateFieldSemanticProjection(FieldInspection):
             self.to_semantic_carrier(include_values=include_values),
             schema_version=SCHEMA_VERSION,
             address=self.semantic_address(
-                window_id=UiStableWindowIdentityDeclaration.window_id_for_manager_scope(
+                window_id=UiStableWindowIdentity.window_id_for_manager_scope(
                     self.state.scope_id
                 ),
             ),
@@ -229,7 +229,7 @@ class ObjectStateFieldSemanticProjection(FieldInspection):
 
 def object_state_for_agent_scope_id(scope_id: str) -> ObjectState | None:
     """The ObjectState an agent-facing scope or window id names."""
-    for candidate_scope_id in UiStableWindowIdentityDeclaration.manager_scopes_for_window_id(
+    for candidate_scope_id in UiStableWindowIdentity.manager_scopes_for_window_id(
         scope_id
     ):
         state = ObjectStateRegistry.get_by_scope(candidate_scope_id)

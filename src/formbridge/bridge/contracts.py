@@ -50,9 +50,8 @@ from formbridge.bridge.dto import (
     UiWindowSnapshotResult,
 )
 from formbridge.bridge.identities import (
-    UiCodeDocumentIdentityDeclaration,
-    UiStateSurfaceIdentityDeclarationBase,
-    UiWidgetIdentityDeclaration,
+    UiBridgeIdentity,
+    UiStateSurfaceIdentityBase,
 )
 from formbridge.contracts import SCHEMA_VERSION, AgentError, AgentWarning
 
@@ -139,10 +138,10 @@ class UiStateSurfaceProviderABC(UiLiveOverviewContributorABC):
 
 
 @dataclass(frozen=True, slots=True)
-class UiOwnedStateSurfaceDeclaration:
+class UiOwnedStateSurface:
     """State-surface semantics declared by the widget that owns the state."""
 
-    identity: type[UiStateSurfaceIdentityDeclarationBase]
+    identity: type[UiStateSurfaceIdentityBase]
     title: str
     payload_schema: str
     related_action_ids: tuple[str, ...] = ()
@@ -164,7 +163,7 @@ class UiOwnedStateSurfaceDeclaration:
 
 
 def state_surface_ids_for_action(
-    declarations: Iterable[UiOwnedStateSurfaceDeclaration],
+    declarations: Iterable[UiOwnedStateSurface],
     action_id: str,
 ) -> tuple[str, ...]:
     """Project the surfaces an owner declares relevant to one action."""
@@ -176,9 +175,9 @@ def state_surface_ids_for_action(
 
 
 def state_surface_declaration_for_identity(
-    declarations: Iterable[UiOwnedStateSurfaceDeclaration],
-    identity: type[UiStateSurfaceIdentityDeclarationBase],
-) -> UiOwnedStateSurfaceDeclaration:
+    declarations: Iterable[UiOwnedStateSurface],
+    identity: type[UiStateSurfaceIdentityBase],
+) -> UiOwnedStateSurface:
     """Resolve exactly one owner declaration by its neutral protocol identity."""
     matches = tuple(declaration for declaration in declarations if declaration.identity is identity)
     if len(matches) != 1:
@@ -442,7 +441,7 @@ class UiCodeDocumentProviderIdentity(UiCodeDocumentIdentity, UiWidgetIdentity):
     @classmethod
     def from_declaration(
         cls,
-        declaration: type[UiCodeDocumentIdentityDeclaration],
+        declaration: type[UiBridgeIdentity],
         *,
         title: str,
     ) -> Self:
@@ -470,9 +469,9 @@ class UiStateSurfaceProviderIdentity(UiStateSurfaceIdentity, UiWidgetIdentity):
     @classmethod
     def from_owner(
         cls,
-        declaration: UiOwnedStateSurfaceDeclaration,
+        declaration: UiOwnedStateSurface,
         *,
-        widget_declaration: type[UiWidgetIdentityDeclaration],
+        widget_declaration: type[UiBridgeIdentity],
     ) -> Self:
         """Project provider identity from the widget-owned declaration."""
         return cls(
@@ -495,7 +494,7 @@ class UiActionProviderIdentity(UiActionIdentity):
     @classmethod
     def from_widget_declaration(
         cls,
-        declaration: type[UiWidgetIdentityDeclaration],
+        declaration: type[UiBridgeIdentity],
         *,
         title: str,
         action_id: str | None = None,

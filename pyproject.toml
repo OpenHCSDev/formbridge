@@ -26,25 +26,25 @@ keywords = ["forms", "reactive", "dataclass", "ui-bridge", "headless"]
 dependencies = [
     "annotated-types>=0.7.0",
     "docutils>=0.20",
-    "metaclass-registry>=0.5.8",
-    "pycodify>=0.2.3",
-    "objectstate>=5.0.8",
+    "metaclass-registry",
+    "pycodify",
+    "objectstate",
     "psutil>=5.9",
-    "python-introspect>=0.5.4",
+    "python-introspect",
     "pyzmq>=22.0",
-    "zmqruntime>=0.8.2",
+    "zmqruntime",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "arraybridge>=0.5.5",
+    "arraybridge",
     "pytest>=7.0",
     "pytest-cov>=4.0",
     "ruff==0.16.0",
 ]
 qt = [
     "PySide6>=6.5",
-    "pyqt-reactive>=0.12.0",
+    "pyqt-reactive",
 ]
 
 [project.urls]
