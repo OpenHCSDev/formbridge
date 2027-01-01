@@ -11,6 +11,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import ClassVar
 
+from formbridge.remote_studio import (
+    FormGenRemoteService,
+    IdleStudioRunController,
+    StudioRunController,
+    StudioSourceCodec,
+)
+
 from metaclass_registry.mro_dispatch import MroDispatch, handles
 from objectstate import ObjectState, semantic_values_equal, set_base_config_type
 from objectstate.config import get_base_config_type
@@ -52,7 +59,7 @@ def resolve_endpoint_for_host(
     return TransportEndpoint(host=clean_host, port=int(port), transport_mode=mode)
 
 
-class SourceDocumentController:
+class SourceDocumentController(StudioSourceCodec[SourceDocument]):
     """Reactive controller synchronizing ``ObjectState[DocT]`` with zero-``exec`` ``pycodify``
     source.
     """
@@ -107,6 +114,31 @@ class SourceDocumentController:
                 object.__getattribute__(defaults, field_meta.name),
             )
         return self.current_document()
+
+
+
+    def render(self, config: SourceDocument) -> str:
+        return config.to_source(header=self.script_header, clean_mode=True)
+
+    def parse(self, source_code: str, config_type: type[SourceDocument]) -> SourceDocument:
+        return config_type.from_source(source_code)
+
+    def to_remote_service(
+        self,
+        *,
+        title: str = "",
+        scope_id: str = "studio_root",
+        run_controller: StudioRunController[SourceDocument] | None = None,
+    ) -> FormGenRemoteService[SourceDocument]:
+        """Expose this ``SourceDocumentController`` as a live ``FormGenRemoteService``."""
+        active_runner = run_controller if run_controller is not None else IdleStudioRunController()
+        return FormGenRemoteService(
+            self.current_document(),
+            title=title or self.document_type.__name__,
+            scope_id=scope_id,
+            source_codec=self,
+            run_controller=active_runner,
+        )
 
 
 class _EndpointHostChoiceApplier(MroDispatch):

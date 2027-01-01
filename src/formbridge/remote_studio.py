@@ -23,6 +23,8 @@ from metaclass_registry.mro_dispatch import MroDispatch, handles
 from objectstate import ObjectState
 from objectstate.config import get_base_config_type, set_base_config_type
 from objectstate.inspection import FieldInspection
+from python_introspect.choices import AnnotationChoices
+from python_introspect.field_label import FieldLabel
 from python_introspect.nominal import (
     DeclaredRecord,
     FieldCodec,
@@ -212,21 +214,6 @@ class WireJsonStudioSourceCodec(StudioSourceCodec[_ConfigT]):
     def parse(self, source_code: str, config_type: type[_ConfigT]) -> _ConfigT:
         parsed = FieldCodec.parse(source_code.encode("utf-8"))
         return FieldCodec.decode(config_type, parsed)
-
-
-@dataclass(frozen=True)
-class CallableStudioSourceCodec(StudioSourceCodec[_ConfigT]):
-    """Adapter binding ``pycodify`` (or custom static AST) render/parse callables."""
-
-    render_fn: Callable[[_ConfigT], str]
-    parse_fn: Callable[[str], _ConfigT]
-
-    def render(self, config: _ConfigT) -> str:
-        return self.render_fn(config)
-
-    def parse(self, source_code: str, config_type: type[_ConfigT]) -> _ConfigT:
-        del config_type
-        return self.parse_fn(source_code)
 
 
 class StudioRunController(ABC, Generic[_ConfigT]):
@@ -701,9 +688,135 @@ class FormGenRemoteClient:
         return (ObjectState(decoded, scope_id=scope_id), snap)
 
 
+
+
+@dataclass(frozen=True)
+class SchemaEnumChoices(AnnotationChoices):
+    """Finite string choice set projected from a remote JSON Schema ``enum``."""
+
+    values: tuple[str, ...]
+
+    def choices(self) -> tuple[object, ...]:
+        return self.values
+
+
+@dataclass(frozen=True)
+class UnpairedStudioPlaceholder(DeclaredRecord):
+    """Minimal placeholder record displayed before a thin client pairs with a remote Studio host."""
+
+    remote_status: str = "Select or paste a remote Studio host profile above."
+
+
+def _display_label_for_projection(proj: StudioFieldProjection) -> str:
+    if "." not in proj.field_path:
+        return proj.label
+    prefix = proj.field_path.rpartition(".")[0].replace(".", " / ").replace("_", " ").strip().title()
+    return f"{prefix} · {proj.label}" if prefix else proj.label
+
+
+def _unwrap_nullable_schema(schema: Mapping[str, JsonValue]) -> tuple[Mapping[str, JsonValue], bool]:
+    for key in ("anyOf", "oneOf"):
+        alts = schema.get(key)
+        if not isinstance(alts, list) or len(alts) != 2:
+            continue
+        dict_alts = [a for a in alts if isinstance(a, dict)]
+        if len(dict_alts) != 2:
+            continue
+        null_branches = [a for a in dict_alts if a.get("type") == "null"]
+        non_null = [a for a in dict_alts if a.get("type") != "null"]
+        if len(null_branches) == 1 and len(non_null) == 1:
+            return (non_null[0], True)
+    return (schema, False)
+
+
+def _schema_scalar_type_and_default(
+    proj: StudioFieldProjection,
+) -> tuple[object, object] | None:
+    """Map a scalar/enum ``StudioFieldProjection`` to ``(python_annotation, coerced_value)``."""
+    from typing import Annotated
+
+    core_schema, allows_none = _unwrap_nullable_schema(proj.value_schema)
+    raw_val = proj.value
+    label = FieldLabel(_display_label_for_projection(proj))
+
+    enum_vals = core_schema.get("enum")
+    if isinstance(enum_vals, list) and enum_vals and all(isinstance(x, str) for x in enum_vals):
+        choices = SchemaEnumChoices(tuple(enum_vals))
+        if allows_none:
+            coerced_opt = raw_val if isinstance(raw_val, str) and raw_val in enum_vals else None
+            return (Annotated[str | None, label, choices], coerced_opt)
+        coerced = raw_val if isinstance(raw_val, str) and raw_val in enum_vals else enum_vals[0]
+        return (Annotated[str, label, choices], coerced)
+
+    kind = core_schema.get("type")
+    if kind == "boolean":
+        if allows_none:
+            val_b = raw_val if isinstance(raw_val, bool) else None
+            return (Annotated[bool | None, label], val_b)
+        return (Annotated[bool, label], bool(raw_val))
+    if kind == "integer":
+        if allows_none and raw_val is None:
+            return (Annotated[int | None, label], None)
+        val_i = int(raw_val) if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool) else 0
+        return (Annotated[int | None, label] if allows_none else Annotated[int, label], val_i)
+    if kind == "number":
+        if allows_none and raw_val is None:
+            return (Annotated[float | None, label], None)
+        val_f = float(raw_val) if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool) else 0.0
+        return (Annotated[float | None, label] if allows_none else Annotated[float, label], val_f)
+    if kind == "string":
+        if allows_none and raw_val is None:
+            return (Annotated[str | None, label], None)
+        val_s = str(raw_val) if raw_val is not None else ""
+        return (Annotated[str | None, label] if allows_none else Annotated[str, label], val_s)
+    return None
+
+
+def synthesize_schema_config(
+    snapshot: StudioFormStateResult,
+) -> tuple[type[DeclaredRecord], DeclaredRecord, dict[str, str]]:
+    """Synthesize a nominal ``DeclaredRecord`` dataclass from a remote ``StudioFormStateResult``."""
+    from dataclasses import field as dc_field, make_dataclass
+
+    spec_fields: list[tuple[str, object, object]] = []
+    attr_to_path: dict[str, str] = {}
+    values: dict[str, object] = {}
+
+    for idx, proj in enumerate(snapshot.fields):
+        mapped = _schema_scalar_type_and_default(proj)
+        if mapped is None:
+            continue
+        ann, coerced = mapped
+        clean = "".join(ch if ch.isalnum() else "_" for ch in proj.field_path).strip("_")
+        attr_name = (
+            clean
+            if clean and clean[0].isalpha() and clean not in attr_to_path
+            else f"param_{idx}_{clean or 'field'}"
+        )
+        attr_to_path[attr_name] = proj.field_path
+        spec_fields.append((attr_name, ann, dc_field(default=coerced)))
+        values[attr_name] = coerced
+
+    if not spec_fields:
+        placeholder = UnpairedStudioPlaceholder()
+        return (UnpairedStudioPlaceholder, placeholder, {})
+
+    cls_name = f"RemoteProjected_{snapshot.revision}_{len(spec_fields)}"
+    dyn_cls = make_dataclass(
+        cls_name,
+        spec_fields,
+        bases=(DeclaredRecord,),
+        frozen=True,
+    )
+    instance: DeclaredRecord = dyn_cls(**values)
+    return (dyn_cls, instance, attr_to_path)
+
+
 __all__ = [
+    "SchemaEnumChoices",
+    "UnpairedStudioPlaceholder",
+    "synthesize_schema_config",
     "CallableStudioRunController",
-    "CallableStudioSourceCodec",
     "FormGenRemoteClient",
     "FormGenRemoteService",
     "IdleStudioRunController",
