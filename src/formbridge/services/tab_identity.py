@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-class TabLabelDeclarationMixin:
+class TabLabelMixin:
     """Nominal tab declaration resolved against a live tab-label projection."""
 
     label: str

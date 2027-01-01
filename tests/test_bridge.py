@@ -9,7 +9,7 @@ from zmqruntime.config import TransportMode
 
 from formbridge.bridge.application import UiBridgeApplication
 from formbridge.bridge.dto import UiWindowSnapshotRequest
-from formbridge.bridge.identities import UiStableWindowIdentityDeclaration
+from formbridge.bridge.identities import UiStableWindowIdentity
 from formbridge.bridge.in_process import UiAgentBridgeService
 from formbridge.bridge.scope_policy import HiddenObjectStateScope, ObjectStateScopeVisibility
 from formbridge.bridge.server import UiBridgeControlServer, UiBridgeServerConfig
@@ -35,7 +35,7 @@ class InlineDispatcher(MainThreadDispatcher):
         call.run()
 
 
-class ExampleSettingsWindow(UiStableWindowIdentityDeclaration):
+class ExampleSettingsWindow(UiStableWindowIdentity):
     value = "example_settings"
     title = "Settings"
     manager_scope_alias = ""
@@ -69,7 +69,7 @@ def test_generic_bridge_serves_every_generic_operation() -> None:
 
 
 def test_window_identity_declares_its_manager_scope_alias() -> None:
-    declared = UiStableWindowIdentityDeclaration
+    declared = UiStableWindowIdentity
     assert declared.window_id_for_manager_scope("") == "example_settings"
     assert declared.window_id_for_manager_scope("other") == "other"
     assert declared.manager_scopes_for_window_id("example_settings") == ("example_settings", "")
